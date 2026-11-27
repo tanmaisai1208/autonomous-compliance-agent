@@ -1,0 +1,53 @@
+# =============================================================================
+# Tooling configuration only. Runtime dependencies live in requirements.txt
+# so the Docker/MCP deployment story stays simple and explicit.
+# =============================================================================
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["agent", "api", "contracts", "core", "db", "mcp_servers", "scripts", "tests", "worker"]
+
+[tool.ruff.lint]
+select = [
+    "E",      # pycodestyle errors
+    "F",      # pyflakes
+    "I",      # import sorting
+    "UP",     # pyupgrade
+    "B",      # bugbear
+    "SIM",    # simplify
+    "ASYNC",  # async pitfalls
+    "RUF",    # ruff-specific
+]
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-ra --strict-markers --strict-config"
+markers = [
+    "integration: requires Docker Postgres and/or live MCP servers",
+    "slow: long-running end-to-end checks",
+]
+
+[tool.coverage.run]
+branch = true
+source = ["agent", "mcp_servers", "db"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+exclude_lines = [
+    "pragma: no cover",
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
+]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+plugins = ["pydantic.mypy"]
+exclude = ["db/migrations/versions/"]

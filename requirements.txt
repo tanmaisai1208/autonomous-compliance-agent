@@ -1,0 +1,51 @@
+# =============================================================================
+# Autonomous Compliance Agent - runtime dependencies
+# Python 3.12 only. presidio-analyzer declares `requires-python <3.15`, and
+# psycopg2/spaCy wheel coverage is most reliable on 3.12.
+#
+# Install: pip install -r requirements.txt
+# Fully pinned for reproducible builds; regenerate intentionally, then run the
+# integration tests before merging.
+# =============================================================================
+
+# --- Agent orchestration / LLM -------------------------------------------------
+langgraph==1.2.22
+langchain-core==1.8.1
+langchain-google-genai==4.5.0
+
+# --- Model Context Protocol (MCP) ----------------------------------------------
+# NOTE: mcp is held at 1.x because langchain-mcp-adapters 0.3.2 requires
+# `mcp>=1.24,<2`. Bump both together once the adapter supports MCP 2.
+mcp==1.30.0
+langchain-mcp-adapters==0.3.2
+
+# --- Deterministic PII detection / redaction (Microsoft Presidio) --------------
+presidio-analyzer==2.2.366
+presidio-anonymizer==2.2.366
+spacy==3.8.18
+# spaCy English model, installed as a wheel so `pip install -r` is one shot.
+# ~400 MB; this is the model Presidio uses for NER (names, locations).
+en-core-web-lg @ https://github.com/explosion/spacy-models/releases/download/en_core_web_lg-3.8.0/en_core_web_lg-3.8.0-py3-none-any.whl
+
+# --- Persistence ---------------------------------------------------------------
+SQLAlchemy==2.1.9
+psycopg2-binary==2.9.13
+# psycopg 3 powers the LangGraph Postgres checkpointer and the async pool.
+psycopg[binary,pool]==3.3.9
+langgraph-checkpoint-postgres==3.2.1
+alembic==1.20.1
+
+# --- Configuration / validation / resilience -----------------------------------
+pydantic==2.14.3
+pydantic-settings==2.16.3
+python-dotenv==1.2.4
+# google-genai requires tenacity<9.2.0; re-resolve before bumping.
+tenacity==9.1.2
+
+# --- HTTP API ------------------------------------------------------------------
+fastapi==0.165.0
+uvicorn==0.54.0
+
+# --- Observability -------------------------------------------------------------
+# Structured JSON logs; never use bare print() for operational output.
+structlog==26.1.0

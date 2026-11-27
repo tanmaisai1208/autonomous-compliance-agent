@@ -1,0 +1,102 @@
+# =============================================================================
+# Local PostgreSQL for the Autonomous Compliance Agent.
+#
+# Security posture:
+#   * Published on loopback only (127.0.0.1), never 0.0.0.0.
+#   * Three least-privilege roles are created on first boot:
+#       - <DB_OWNER_USER>  : schema/DDL owner, used only by migrations
+#       - <DB_APP_USER>    : DML only; no DDL, no DELETE
+#       - <DB_READER_USER> : SELECT only, read-only transactions enforced
+#   * The bootstrap superuser is for container administration only and is
+#     never used by the agent or MCP servers.
+#
+# First boot only: /docker-entrypoint-initdb.d runs against a fresh volume.
+# After that, schema changes belong in Alembic migrations (db/migrations/).
+# =============================================================================
+
+name: compliance-agent
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: compliance-postgres
+    restart: unless-stopped
+
+    environment:
+      # Bootstrap superuser (container admin only).
+      POSTGRES_USER: ${POSTGRES_ADMIN_USER:?Set POSTGRES_ADMIN_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?Set POSTGRES_ADMIN_PASSWORD in .env}
+      POSTGRES_DB: ${DB_NAME:?Set DB_NAME in .env}
+
+      # Consumed by db/init/01_roles.sh.
+      DB_NAME: ${DB_NAME:?Set DB_NAME in .env}
+      DB_SCHEMA: ${DB_SCHEMA:-compliance}
+      DB_OWNER_USER: ${DB_OWNER_USER:?Set DB_OWNER_USER in .env}
+      DB_OWNER_PASSWORD: ${DB_OWNER_PASSWORD:?Set DB_OWNER_PASSWORD in .env}
+      DB_APP_USER: ${DB_APP_USER:?Set DB_APP_USER in .env}
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD:?Set DB_APP_PASSWORD in .env}
+      DB_READER_USER: ${DB_READER_USER:?Set DB_READER_USER in .env}
+      DB_READER_PASSWORD: ${DB_READER_PASSWORD:?Set DB_READER_PASSWORD in .env}
+
+      TZ: UTC
+      PGTZ: UTC
+
+    command:
+      - postgres
+      - -c
+      - listen_addresses=*
+      - -c
+      - timezone=UTC
+      - -c
+      - log_timezone=UTC
+      - -c
+      - password_encryption=scram-sha-256
+      - -c
+      - max_connections=50
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - work_mem=8MB
+      - -c
+      - maintenance_work_mem=64MB
+      - -c
+      - log_connections=on
+      - -c
+      - log_disconnections=on
+      - -c
+      - log_min_duration_statement=500
+      - -c
+      - "log_line_prefix=%m [%p] %q%u@%d "
+
+    ports:
+      # Loopback-only bind: the database is not reachable from the LAN.
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
+
+    volumes:
+      - compliance_pgdata:/var/lib/postgresql/data
+      # Read-only mount; init scripts cannot modify the repo.
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+    shm_size: 256mb
+    stop_grace_period: 30s
+    security_opt:
+      - no-new-privileges:true
+
+    networks:
+      - compliance_net
+
+volumes:
+  compliance_pgdata:
+    name: compliance-agent_pgdata
+
+networks:
+  compliance_net:
+    name: compliance-agent_net
+    driver: bridge
