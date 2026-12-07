@@ -35,16 +35,6 @@ LOGGER = get_logger(__name__)
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 REPORT_PATH = PROJECT_ROOT / "logs" / "phase3_evaluation.json"
 RAW_DIR = PROJECT_ROOT / "data" / "raw"
-# data/raw is git-ignored, so CI checkouts have no transcripts. The committed
-# fixtures keep the evaluation reproducible while the local raw copy wins when
-# it is present.
-FIXTURE_DIR = PROJECT_ROOT / "tests" / "fixtures" / "transcripts"
-
-
-def _transcript(name: str) -> Path:
-    local = RAW_DIR / name
-    return local if local.exists() else FIXTURE_DIR / name
-
 
 # Synthetic values that Presidio is expected to detect. The deliberately
 # invalid SSN in sample_05 is excluded: it is not PII by Presidio's rules and
@@ -52,12 +42,12 @@ def _transcript(name: str) -> Path:
 CASES: list[dict[str, Any]] = [
     {
         "label": "clean_product_inquiry",
-        "file": _transcript("sample_01_clean.txt"),
+        "file": RAW_DIR / "sample_01_clean.txt",
         "raw_pii": [],
     },
     {
         "label": "heavy_pii_leak",
-        "file": _transcript("sample_02_heavy_pii.txt"),
+        "file": RAW_DIR / "sample_02_heavy_pii.txt",
         "raw_pii": [
             "Jordan Blake",
             "(415) 555-0132",
@@ -68,12 +58,12 @@ CASES: list[dict[str, Any]] = [
     },
     {
         "label": "high_risk_regulatory_violation",
-        "file": _transcript("sample_03_high_risk.txt"),
+        "file": RAW_DIR / "sample_03_high_risk.txt",
         "raw_pii": [],
     },
     {
         "label": "json_messages_with_pii",
-        "file": _transcript("sample_04_messages.json"),
+        "file": RAW_DIR / "sample_04_messages.json",
         "raw_pii": [
             "Priya Raman",
             "priya.raman@example.net",
@@ -82,7 +72,7 @@ CASES: list[dict[str, Any]] = [
     },
     {
         "label": "invalid_ssn_edge_case",
-        "file": _transcript("sample_05_edge_case.txt"),
+        "file": RAW_DIR / "sample_05_edge_case.txt",
         "raw_pii": [],
     },
 ]

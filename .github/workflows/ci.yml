@@ -93,6 +93,9 @@ jobs:
       - name: Offline agent evaluation (MCP stack started locally)
         run: |
           mkdir -p logs
+          # data/raw is git-ignored, and File Ingestion only reads inside it,
+          # so the committed fixtures are copied in before the evaluation.
+          cp tests/fixtures/transcripts/* data/raw/
           python -m scripts.run_all_servers > logs/ci-mcp.log 2>&1 &
           for port in 8765 8766 8767 8768; do
             ready=0
