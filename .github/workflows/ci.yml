@@ -33,8 +33,6 @@ jobs:
           DB_READER_PASSWORD: ci-only-password
         ports:
           - 55432:5432
-        volumes:
-          - ${{ github.workspace }}/db/init:/docker-entrypoint-initdb.d:ro
         options: >-
           --health-cmd "pg_isready -U postgres -d compliance_db"
           --health-interval 10s
@@ -50,6 +48,13 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+
+      - name: Bootstrap database roles and schema
+        run: |
+          cid=$(docker ps --filter "ancestor=pgvector/pgvector:pg17" -q | head -n1)
+          test -n "$cid"
+          docker cp db/init/. "$cid:/docker-entrypoint-initdb.d/"
+          docker exec "$cid" bash -c 'for s in /docker-entrypoint-initdb.d/*.sh; do bash "$s"; done'
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
