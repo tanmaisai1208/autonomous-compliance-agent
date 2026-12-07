@@ -77,7 +77,9 @@ def _start(settings: Settings, spec: ServiceSpec) -> RunningService:
     handle = log_path.open("ab", buffering=0)
     creationflags = 0
     if os.name == "nt":  # pragma: no cover - platform specific
-        creationflags = subprocess.CREATE_NEW_PROCESS_GROUP
+        # CREATE_NEW_PROCESS_GROUP (0x00000200) exists only on Windows; the
+        # literal keeps this module importable and type-checkable on POSIX.
+        creationflags = 0x00000200
     process = subprocess.Popen(
         [sys.executable, "-m", spec.module],
         cwd=PROJECT_ROOT,

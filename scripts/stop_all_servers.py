@@ -74,7 +74,11 @@ def _alive(pid: int) -> bool:
         try:
             import ctypes
 
-            handle = ctypes.windll.kernel32.OpenProcess(
+            # CDLL.__getattr__ is typed on every platform, unlike ctypes.windll
+            # which typeshed defines only for win32 (this branch never runs on
+            # POSIX, but mypy checks it there too).
+            kernel32 = ctypes.CDLL("kernel32", use_last_error=True)
+            handle = kernel32.OpenProcess(
                 0x1000,  # PROCESS_QUERY_LIMITED_INFORMATION
                 False,
                 pid,
@@ -83,11 +87,11 @@ def _alive(pid: int) -> bool:
                 return False
             try:
                 exit_code = ctypes.c_ulong()
-                if not ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
                     return False
                 return exit_code.value == 259  # STILL_ACTIVE
             finally:
-                ctypes.windll.kernel32.CloseHandle(handle)
+                kernel32.CloseHandle(handle)
         except (OSError, ValueError):
             return False
     try:
