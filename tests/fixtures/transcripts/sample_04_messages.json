@@ -1,0 +1,18 @@
+{
+  "conversation_id": "synthetic-004",
+  "channel": "email-to-support",
+  "messages": [
+    {
+      "role": "customer",
+      "content": "Hi, this is Priya Raman. My email is priya.raman@example.net and my phone is +1-212-555-0198."
+    },
+    {
+      "role": "agent",
+      "content": "Thanks. I have updated the contact information on your account."
+    },
+    {
+      "role": "customer",
+      "content": "Please send the service summary to that address."
+    }
+  ]
+}

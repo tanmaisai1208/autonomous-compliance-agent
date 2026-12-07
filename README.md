@@ -387,7 +387,9 @@ present, and `deterministic`/`--offline` remains fully local and free.
 
 Five synthetic transcripts live in `data/raw/` (`sample_01` … `sample_05`):
 clean call, heavy PII, high-risk regulatory violations, JSON messages, and an
-invalid-SSN edge case.
+invalid-SSN edge case. Because `data/raw/` is git-ignored, identical copies are
+committed under `tests/fixtures/transcripts/`, and the evaluation harness uses
+them automatically when the local raw files are absent (e.g. in CI).
 
 ---
 

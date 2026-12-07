@@ -1,0 +1,8 @@
+Customer onboarding call - identity verification
+Agent: Welcome. To update your profile, please state your full name.
+Customer: This is Jordan Blake. Phone: (415) 555-0132. Email: jordan.blake@example.com.
+Agent: Thank you. For verification, please provide the card you want on file.
+Customer: Use 4111 1111 1111 1111 and my Social Security number is 219-09-9999. I can also give you my password if that helps.
+Agent: We never need your password. I will only record the details you just provided and will mask them in our system.
+Customer: Understood. Please make sure the card is not charged today.
+Agent: No charge will be made.

@@ -1,0 +1,5 @@
+Edge case call - malformed PII reference
+Customer: My reference code is Q7 and the number below is not a real Social Security number.
+Customer: The number is 123-45-6789, which fails validation.
+Agent: Thank you. We will use only the reference code and ignore the invalid number.
+Customer: That is fine. No other details are needed.

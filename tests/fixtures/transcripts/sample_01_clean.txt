@@ -1,0 +1,8 @@
+Customer support call - product inquiry
+Agent: Thank you for calling support. How can I help today?
+Customer: I would like to understand the difference between the standard and premium plans.
+Agent: The standard plan includes monthly reporting. Premium adds weekly summaries and priority support.
+Customer: That is clear. Please send the brochure to the address on my account.
+Agent: Certainly, I will send it to the address we already have on file. There is no need to repeat any personal details.
+Customer: Perfect, thank you.
+Agent: You are welcome. Have a good day.
