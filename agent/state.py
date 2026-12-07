@@ -43,6 +43,9 @@ class AgentState(TypedDict, total=False):
     risk_analysis: RiskAnalysis
     # The exact (redacted-only) prompt sent to the LLM, for leakage audits.
     analysis_prompt: str
+    # Public clauses retrieved after redaction; used to ground the analysis.
+    policy_query: str
+    retrieved_policies: list[dict[str, Any]]
     llm_mode: str
     token_usage: dict[str, int]
 

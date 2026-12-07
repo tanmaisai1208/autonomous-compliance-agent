@@ -20,7 +20,7 @@ if sys.platform == "win32" and hasattr(asyncio, "WindowsSelectorEventLoopPolicy"
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-APP_VERSION = "0.2.0"
+APP_VERSION = "2.0.0"
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 SCHEMA_PATTERN = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 
@@ -57,7 +57,9 @@ class Settings(BaseSettings):
 
     # --- Gemini (Phase 3) ----------------------------------------------------
     gemini_api_key: SecretStr | None = None
-    gemini_model: str = "gemini-3.8-flash"
+    # Flash Lite 3.1 is the verified working free-tier model; the 3.5-3.8 Flash
+    # family returned 503 and 2.5 Flash is retired for new clients (404).
+    gemini_model: str = "gemini-3.1-flash-lite"
     # Gemini 3+ uses thinking_level instead of thinking_budget; "low" keeps the
     # structured-output classification fast while preserving useful reasoning.
     gemini_thinking_level: Literal["low", "medium", "high"] = "low"
@@ -115,6 +117,16 @@ class Settings(BaseSettings):
     pii_redaction_style: Literal["placeholder", "mask"] = "placeholder"
     spacy_model: str = "en_core_web_lg"
 
+    # --- Policy RAG (Phase 6) ------------------------------------------------
+    data_policies_dir: Path = Path("./data/policies")
+    policy_retriever_mcp_port: int = Field(default=8768, ge=1, le=65535)
+    policy_embedding_backend: Literal["auto", "fastembed", "hash"] = "auto"
+    policy_embedding_model: str = "BAAI/bge-small-en-v1.5"
+    policy_embedding_cache_dir: Path = Path("./.cache/fastembed")
+    policy_chunk_max_chars: int = Field(default=1200, ge=200, le=4000)
+    policy_top_k: int = Field(default=4, ge=1, le=10)
+    policy_min_similarity: float = Field(default=0.0, ge=-1.0, le=1.0)
+
     # --- Agent (Phase 3) -----------------------------------------------------
     agent_max_attempts: int = Field(default=3, ge=1, le=10)
     agent_recursion_limit: int = Field(default=25, ge=5, le=100)
@@ -134,6 +146,8 @@ class Settings(BaseSettings):
         "data_raw_dir",
         "data_processed_dir",
         "data_quarantine_dir",
+        "data_policies_dir",
+        "policy_embedding_cache_dir",
         mode="before",
     )
     @classmethod

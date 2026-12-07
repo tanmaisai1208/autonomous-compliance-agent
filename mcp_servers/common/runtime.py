@@ -140,7 +140,7 @@ def run_service(
     port: int,
     server_factory: ServerFactory,
 ) -> None:
-    """Shared process entrypoint used by all three MCP server modules."""
+    """Shared process entrypoint used by all four MCP server modules."""
     settings = get_settings()
     configure_logging(service_name, settings)
     ensure_runtime_directories(settings)

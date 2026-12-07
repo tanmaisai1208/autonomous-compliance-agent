@@ -31,8 +31,10 @@ def _terminate(pid: int) -> None:
 def main() -> int:
     configure_logging("stop-all-servers")
     pids: list[int] = []
+    parent_pid = 0
     if PID_FILE.exists():
         payload = json.loads(PID_FILE.read_text(encoding="utf-8"))
+        parent_pid = int(payload.get("parent_pid") or 0)
         pids.extend(int(item["pid"]) for item in payload.get("services", []))
         PID_FILE.unlink(missing_ok=True)
     else:
@@ -43,8 +45,18 @@ def main() -> int:
         pids.append(int(api_payload["pid"]))
         API_PID_FILE.unlink(missing_ok=True)
 
-    for pid in pids:
-        _terminate(pid)
+    # Ask the supervisor first: its SIGTERM handler stops every child and
+    # removes the manifest through the normal shutdown path. Direct child
+    # termination is only a fallback for an orphaned stack.
+    if parent_pid:
+        _terminate(parent_pid)
+        deadline = time.monotonic() + 15.0
+        while time.monotonic() < deadline and _alive(parent_pid):
+            time.sleep(0.25)
+
+    for pid in dict.fromkeys(pids):
+        if _alive(pid):
+            _terminate(pid)
 
     deadline = time.monotonic() + 15.0
     while time.monotonic() < deadline:
@@ -53,7 +65,7 @@ def main() -> int:
             break
         time.sleep(0.25)
 
-    LOGGER.info("servers_stop_requested", pids=pids)
+    LOGGER.info("servers_stop_requested", parent_pid=parent_pid, pids=pids)
     return 0
 
 

@@ -4,15 +4,17 @@ Running implementation log for the Autonomous Data Compliance & Auditing Agent.
 
 ## Overview
 
-- **Status:** Phase 5 complete (durable checkpoints, job queue, REST API).
-- **Runtime:** Python 3.12, pinned dependencies, local Docker PostgreSQL 17,
-  Google Gemini free tier only (no paid APIs).
+- **Status:** Phase 7 complete (v2.0 portfolio release: SRE metrics, auditor
+  exports, automated CI).
+- **Runtime:** Python 3.12, pinned dependencies, local Docker PostgreSQL 17 +
+  pgvector, Google Gemini free tier only (no paid APIs), local CPU embeddings.
 - **Trust boundary:** raw transcripts never leave `data/raw/`; Presidio redaction
   always runs before LLM inference; only redacted text and opaque PII metadata
   are persisted.
 - **Phase sequence:** Phase 1 scaffolding → Phase 2 core/MCP servers → Phase 3
   LangGraph agent/evals/CLI → Phase 4 hardening/benchmark/docs → Phase 5 durable
-  checkpoints/job queue/REST API.
+  checkpoints/job queue/REST API → Phase 6 pgvector policy RAG / grounded
+  citations → Phase 7 observability / auditor exports / CI.
 
 ## Environment notes
 
@@ -30,9 +32,10 @@ Running implementation log for the Autonomous Data Compliance & Auditing Agent.
   MCP servers, Alembic, and CLI tools all agree. `.env.example` documents the
   workaround.
 - `.env` now contains a real `GEMINI_API_KEY`, `AGENT_LLM_MODE=gemini`,
-  `GEMINI_MODEL=gemini-3.8-flash`, and `GEMINI_THINKING_LEVEL=low`. The key value
-  is never printed or logged. `auto` would also select Gemini now that a real
-  key is present; `deterministic`/`--offline` remains available for local runs.
+  `GEMINI_MODEL=gemini-3.1-flash-lite`, and `GEMINI_THINKING_LEVEL=low`. The key
+  value is never printed or logged. `auto` would also select Gemini now that a
+  real key is present; `deterministic`/`--offline` remains available for local
+  runs.
 - `mcp==1.30.0` and `langchain-mcp-adapters==0.3.2` are pinned together;
   `tenacity==9.1.2` is required by `google-genai`.
 
@@ -44,8 +47,8 @@ Running implementation log for the Autonomous Data Compliance & Auditing Agent.
 - Five-table `compliance` schema with explicit constraints, indexes, comments,
   and append-only evidence tables.
 - ADR-0001 accepted: three separate loopback MCP servers over Streamable HTTP,
-  strict RBAC, pinned dependencies, and the current Gemini Flash model
-  (`gemini-3.8-flash` as of 2026-11).
+  strict RBAC, pinned dependencies, and the current Gemini Flash Lite model
+  (`gemini-3.1-flash-lite` as of 2026-11).
 
 ## Phase 2 — core engineering and MCP servers
 
@@ -260,6 +263,144 @@ Running implementation log for the Autonomous Data Compliance & Auditing Agent.
 - `ruff check .`, `ruff format --check .`, `mypy .`, and `pytest -q` all pass;
   MCP stack and API were shut down cleanly.
 
+## Phase 6 — pgvector policy RAG and the fourth MCP server
+
+### Implemented
+
+- **Database:** switched the image to `pgvector/pgvector:pg17` while preserving
+  the named volume and `127.0.0.1:55432`. `db/init/03_pgvector.sh` installs the
+  untrusted `vector` extension (v0.8.7) as the bootstrap superuser; it was also
+  applied once manually to the pre-existing volume because init scripts do not
+  re-run. Added pins `pgvector==0.5.1` and `fastembed==0.9.1`.
+- **Migration `0003_phase6_pgvector_policies`:** `compliance.policy_chunks` with
+  `chunk_id` (deterministic UUID5), `framework`, `clause_code`, `chunk_index`,
+  `title`, `content`, `embedding vector(384)`, `embedding_model`, `created_at`,
+  plus an HNSW cosine index (`idx_policy_chunks_embedding_hnsw`). Grants: owner
+  full; `compliance_user` / `compliance_reader` `SELECT` only (explicit revoke
+  removes the default app `INSERT`). `alembic upgrade head` and `alembic check`
+  are clean.
+- **Corpus:** 14 Markdown clauses under `data/policies/` spanning FINRA 2210,
+  SEC fiduciary/disclosure/anti-fraud rules, and GDPR/PII handling.
+  `core/policies.py` parses front matter and splits clauses into bounded chunks;
+  `scripts/ingest_policies.py` upserts idempotently as `compliance_owner`
+  (14 inserted, 0 updated on the first run).
+- **Embeddings:** `core/embeddings.py` uses local CPU `fastembed`
+  `BAAI/bge-small-en-v1.5` (384 dimensions, cached in `.cache/fastembed`, now
+  git-ignored), with a deterministic `hash-v1` fallback requiring no download or
+  API key. `embedding_model` is stored per chunk; the retriever rebuilds that
+  exact backend to avoid query/corpus model mismatch.
+- **Fourth MCP server (`mcp_servers/policy_retriever/`):** loopback Streamable
+  HTTP on `:8768`, shared-secret verifier, `/healthz`, `/readyz`, PII-safe
+  errors, and `retrieve_relevant_policies(redacted_query, top_k=4)` executed as
+  `compliance_reader`. `assert_redacted_query()` rejects email/phone/SSN/card/
+  IBAN patterns before embedding; only hashes, lengths, and clause metadata are
+  logged or returned as query metadata.
+- **Agent:** registered `8768` in `core/config.py`, `agent/mcp_client.py`,
+  `api/app.py`, and `scripts/run_all_servers.py`. `agent/graph.py` adds a
+  `retrieve` node after `redact`, guarded by `raw_text is None`; retrieval
+  failure degrades to an empty policy basis. `agent/analyzer.py` injects a
+  `POLICY BASIS` block into both Gemini and deterministic prompts, sanitizes
+  code-like flags against retrieved codes, and appends a citation suffix to the
+  summary. `scripts/stop_all_servers.py` now records and signals the supervisor
+  PID first so all four children shut down gracefully.
+- **Gemini default:** probes showed `gemini-3.5/3.6/3.7/3.8-flash` returning
+  HTTP 503 and `gemini-2.5-flash` returning 404 on this key; `gemini-3.1-flash-lite`
+  works with `thinking_level="low"`. `.env`, `.env.example`, `core/config.py`,
+  README, and these notes now pin `gemini-3.1-flash-lite`.
+
+### Verification
+
+- `scripts.verify_phase6`: **PASS — 38/38 checks** (`logs/phase6_verification.json`).
+  Verified pgvector 0.8.7, 14 chunks, one embedding model, the HNSW index,
+  reader-only grants, all four `/readyz` endpoints, reader identity, real clause
+  codes, Presidio removal of all five synthetic PII values, clean retriever
+  response/log/policy table, GDPR codes for the PII-heavy audit, FINRA/SEC codes
+  for the high-risk audit, citations in flags/summary, and persisted
+  `risk_findings.regulation_refs` containing exactly those retrieved codes.
+- `pytest -q`: **34 passed** (new `test_embeddings.py`, `test_policies.py`,
+  `test_policy_grounding.py`); `ruff check .`, `ruff format --check .`, `mypy .`
+  clean across 79 source files; `alembic check` reports no new operations.
+- `tests.eval_agent --offline`: **PASS** — PII leakage 0.0%, schema compliance
+  100%, end-to-end success 100%.
+- Live Gemini audit with `gemini-3.1-flash-lite`: **PASS** — retrieved
+  `FINRA-2210-D-1`, `FINRA-2210-D-2`, `SEC-IA-204-2`, `SEC-IA-206-2`; all four
+  cited in flags and summary, persisted, 1,224 tokens.
+- All four MCP servers shut down cleanly; ports 8765–8768 closed. Docker
+  Postgres remains running on `127.0.0.1:55432`.
+
+### Edge case / graceful degradation
+
+- `data/raw/sample_05_edge_case.txt` contains the deliberately invalid
+  `123-45-6789`. Presidio correctly leaves it in redacted text (it fails
+  validation), so the retriever's SSN guard rejects that query. The graph logs
+  `policy_retrieval_degraded`, continues with an empty policy basis and no
+  invented citations, and the offline evaluation still records an audited run.
+  This demonstrates fail-closed PII protection without breaking the pipeline.
+- Retrieval is an enhancement, never a hard dependency: an unavailable retriever
+  or corpus does not block ingest/analyze/persist.
+
+## Phase 7 — SRE observability, auditor export, and CI
+
+### Implemented
+
+- **`api/metrics.py`:** all aggregates queried as `compliance_reader`; the module
+  asserts `current_user == settings.db_reader_user` so `compliance_owner` can
+  never be used for telemetry. Metrics: runs by `PERSISTED`/`REJECTED`/`FAILED`
+  and by `LOW`/`MEDIUM`/`HIGH`/`CRITICAL`, PII entities by entity type, top 10
+  real clause codes from `risk_findings.regulation_refs` (joined to
+  `policy_chunks`), and `audit_jobs` depth by status. Zero-valued known keys are
+  emitted so dashboards see stable series.
+- **`GET /metrics`:** unauthenticated Prometheus text (`# HELP`/`# TYPE` gauge
+  series with escaped labels) in `api/app.py`. `GET /api/v1/metrics/summary` is
+  bearer-protected by the existing router dependency and returns the same data
+  as JSON. Both run the blocking SQL through `anyio.to_thread.run_sync`.
+- **`api/export.py`:** `GET /api/v1/audits/export?format=csv|json` with optional
+  `risk_level` and `limit` (1–5000), also strictly reader-role. Rows contain
+  `run_id`, `created_at`, `risk_level`, real `regulation_refs`, `redaction_count`,
+  and the redacted `summary`; a final regex scrub replaces raw email/phone/SSN/
+  card/IBAN values with `[REDACTED]` as defence in depth. Route is registered
+  before `/audits/{job_id}` so it is not shadowed.
+- **`.github/workflows/ci.yml`:** push/PR CI on free `ubuntu-latest` with a
+  `pgvector/pgvector:pg17` service on `55432`, Python 3.12, pinned
+  requirements, Alembic upgrade, policy ingestion, lint/format/type/tests, and
+  offline eval. CI forces `AGENT_LLM_MODE=deterministic` and
+  `POLICY_EMBEDDING_BACKEND=hash` with a placeholder key: no secret, no paid
+  API, no model download.
+- **`scripts/verify_phase7.py`:** starts the MCP stack and API itself, waits for
+  all five readiness endpoints, creates one fresh offline audit, compares
+  endpoint numbers with direct read-only SQL, checks 401 on
+  `/api/v1/metrics/summary`, `/api/v1/audits/export`, and
+  `/api/v1/audits/pending-reviews`, scans every response for the eight synthetic
+  PII needles, then stops the stack and confirms all ports/manifests are gone.
+- **Environment note:** after this Docker Desktop restart, Windows excluded TCP
+  `8687–8786`, which covered the canonical `8765–8768` MCP ports (WinError
+  10013 on bind). The local, git-ignored `.env` was overridden to `8801–8804`;
+  the verifier reads ports from `Settings` and still checks that the legacy
+  ports are closed. Defaults in code and `.env.example` remain `8765–8768`.
+- **Repo state:** this workspace currently has no usable `.git` (git reports a
+  fork-bomb error), so commit-level status cannot be reported. Secret hygiene
+  was verified directly from `.gitignore`: `.env`, `.env.*`, `logs/*`,
+  `data/raw/*`, `data/processed/*`, `.cache/`, and `.venv/` are all excluded.
+
+### Verification
+
+- `python -m scripts.verify_phase7`: **PASS — 37/37 checks**
+  (`logs/phase7_verification.json`). All endpoints 200; exact SQL/endpoint
+  parity for statuses, risk levels, PII types, top clauses, and job depth;
+  `role=compliance_reader`; 401 without bearer on three protected routes; CSV
+  and JSON both contained 6 rows with the six required columns; `risk_level=HIGH`
+  filter returned 1 matching row; zero raw PII in metrics, summary, CSV, JSON,
+  or filtered CSV; all ports (8080, 8801–8804, 8765–8768) closed after shutdown.
+- `ruff check .`, `ruff format --check .`, `mypy .` (83 source files),
+  `pytest -q` (**38 passed**) all clean; `alembic check` reports no new
+  upgrade operations.
+- `python -m tests.eval_agent --offline` with the MCP stack running and
+  `AGENT_LLM_MODE=deterministic`: **PASS** — PII leakage 0.0%, schema compliance
+  100%, end-to-end success 100%. The CI workflow starts/stops the MCP stack in
+  the same step as this evaluation so the harness can reach its tools.
+- Docker Postgres remained healthy on `127.0.0.1:55432`; no paid service or
+  external model API was used anywhere in Phase 7.
+
 ## Architectural decisions
 
 - **Separate processes and loopback only** (ADR-0001): each tool server has its
@@ -271,6 +412,19 @@ Running implementation log for the Autonomous Data Compliance & Auditing Agent.
 - **Append-only evidence and idempotent writes:** no DELETE/UPDATE for the app
   role on evidence tables; idempotency key prevents duplicate runs.
 - **Three-role RBAC:** DDL, DML, and SELECT are separated by database role.
+- **Read-only observability (Phase 7):** metrics and exports use the reader role
+  and expose aggregates plus redacted summaries only; a final scrub and
+  escaped Prometheus labels prevent raw identifier leakage.
+- **Free deterministic CI:** pinned hash embeddings and deterministic analysis
+  make push/PR validation reproducible at $0 with no secrets.
+- **Retrieval after redaction (Phase 6):** the vector database only receives
+  redacted text; a query guard fails closed on raw identifiers, and retrieval
+  failure degrades to an empty policy basis rather than blocking an audit.
+- **Local embeddings + pgvector:** 384-dimension CPU embeddings and HNSW search
+  keep RAG at $0; the embedding model is recorded per chunk so queries always
+  use the same vector space as the corpus.
+- **Citation grounding:** only real retrieved `clause_code` values survive into
+  flags, summaries, and persisted `regulation_refs`; invented codes are dropped.
 - **Structured-output LLM with offline fallback:** supports $0 operation and
   reproducible evaluation while keeping the Gemini path production-ready.
 - **Opaque placeholders** for PII metadata; mask mode preserves only the last
@@ -278,9 +432,15 @@ Running implementation log for the Autonomous Data Compliance & Auditing Agent.
 
 ## Known limitations / deferred
 
-- The pinned default `gemini-3.8-flash` was overloaded (503/504) during live
-  verification; the benchmark used a temporary shell override of
-  `GEMINI_MODEL=gemini-3.6-flash`. Switch the env var back when 3.8 recovers.
+- Live probes on this key showed `gemini-3.5/3.6/3.7/3.8-flash` returning 503 and
+  `gemini-2.5-flash` returning 404; the pinned default is now
+  `gemini-3.1-flash-lite` with `thinking_level="low"`. Re-probe before any
+  future model change; do not commit the API key.
+- The invalid `123-45-6789` in `sample_05_edge_case.txt` survives redaction by
+  design (Presidio rejects it), so the retriever guard refuses that query and
+  the audit proceeds without a policy basis — graceful degradation, not a leak.
+- The corpus in `data/policies/` consists of synthetic summaries for local
+  evaluation; it is not a substitute for a licensed, authoritative rule feed.
 - Phase 5 intentionally uses only PostgreSQL (checkpoints + `SKIP LOCKED` queue);
   no Redis/Celery was added, keeping the stack and cost at $0.
 - The worker runs inside the API process by default; horizontal scaling would
@@ -290,4 +450,9 @@ Running implementation log for the Autonomous Data Compliance & Auditing Agent.
   workload identity.
 - The deterministic risk analyzer is intentionally rule-based and less nuanced
   than an LLM; it guarantees offline availability rather than maximum recall.
-- Phase 4 did not add CI or retention/export runbooks; those remain future work.
+- Phase 7 added CI; retention schedules and operational runbooks remain future
+  work.
+- Windows may reserve TCP `8765–8768` in a dynamic excluded range after a Docker
+  restart; the local `.env` can move the MCP ports while code defaults stay
+  canonical. Always check with `netsh interface ipv4 show excludedportrange
+  protocol=tcp` before assuming a bind failure is an application bug.

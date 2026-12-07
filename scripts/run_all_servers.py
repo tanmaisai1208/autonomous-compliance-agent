@@ -1,4 +1,4 @@
-"""Start all three MCP servers as independent processes.
+"""Start all four MCP servers as independent processes.
 
 Usage:
     python -m scripts.run_all_servers
@@ -64,6 +64,11 @@ def _services(settings: Settings) -> list[ServiceSpec]:
             module="mcp_servers.db_writer.server",
             port=settings.db_writer_mcp_port,
         ),
+        ServiceSpec(
+            name="policy-retriever-mcp",
+            module="mcp_servers.policy_retriever.server",
+            port=settings.policy_retriever_mcp_port,
+        ),
     ]
 
 
@@ -127,6 +132,7 @@ def _write_pid_manifest(settings: Settings, running: list[RunningService]) -> No
     manifest = {
         "generated_at": datetime.now(UTC).isoformat(),
         "version": APP_VERSION,
+        "parent_pid": os.getpid(),
         "services": [
             {
                 "name": item.spec.name,

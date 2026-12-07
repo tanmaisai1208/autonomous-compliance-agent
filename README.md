@@ -5,79 +5,98 @@ detects and redacts PII with Microsoft Presidio, asks Gemini to analyze the
 **redacted** document for regulatory risk, and persists a structured audit trail
 in local PostgreSQL.
 
-- **Cost:** $0 (Gemini free tier + local Docker only)
+- **Cost:** $0 (Gemini free tier + local Docker + local CPU embeddings)
 - **LLM:** Google Gemini via `langchain-google-genai`
 - **Orchestration:** LangGraph
-- **Tool boundary:** three Model Context Protocol (MCP) servers
+- **Tool boundary:** four Model Context Protocol (MCP) servers
 - **Compliance control:** deterministic Presidio redaction, not LLM judgement
+- **Grounding:** pgvector RAG over a local FINRA/SEC/GDPR policy corpus
+- **SRE:** Prometheus metrics, JSON metrics summary, regulator-ready CSV/JSON exports
+- **CI:** free GitHub-hosted runners, deterministic and API-key-free
 
-> **Status: Phase 5 complete.** The pipeline is durable and service-oriented:
-> PostgreSQL checkpoints, a `SKIP LOCKED` job queue with crash recovery, a
-> bearer-authenticated FastAPI REST API, and live crash-recovery verification.
+> **Status: Phase 7 complete (v2.0 portfolio release).** The service now exposes
+> read-only operational metrics and auditor exports, is covered by an automated
+> zero-cost GitHub Actions pipeline, and passes 37/37 live verification checks
+> with zero raw PII in any endpoint.
 
 ---
 
 ## Architecture
 
 ```text
-                         ┌───────────────────────────────────────────────────┐
- data/raw/*.txt|json ───► │ LANGGRAPH AUDIT AGENT (state machine)             │
-                         │ ingest → redact → analyze → HITL gate → persist   │
-                         │ raw_text is in-memory only; cleared at redact     │
-                         └───┬──────────┬──────────┬────────────┬────────────┘
-                             │ HTTP/MCP │ HTTP/MCP │ structured │ HTTP/MCP
-                             ▼          ▼          ▼            ▼
-                    ┌────────────┐ ┌──────────┐ ┌──────────┐ ┌─────────────┐
-                    │ File       │ │ PII      │ │ Gemini   │ │ DB Writer   │
-                    │ Ingestion  │ │ Redactor │ │ 2.5 Flash│ │ MCP :8767   │
-                    │ MCP :8765  │ │ MCP:8766 │ │ redacted │ │ compliance_ │
-                    │ read-only  │ │ Presidio │ │ text ONLY│ │ user (DML)  │
-                    └────────────┘ └──────────┘ └──────────┘ └──────┬──────┘
-                                                                   │ SQL
-                                                                   ▼
+                         ┌──────────────────────────────────────────────────────┐
+ data/raw/*.txt|json ───► │ LANGGRAPH AUDIT AGENT (state machine)                │
+                         │ ingest → redact → retrieve → analyze → HITL → persist│
+                         │ raw_text is in-memory only; cleared at redact         │
+                         └───┬──────────┬───────────┬───────────┬───────────────┘
+                             │ HTTP/MCP │ HTTP/MCP  │ HTTP/MCP  │ HTTP/MCP
+                             ▼          ▼           ▼           ▼
+                    ┌────────────┐ ┌──────────┐ ┌───────────┐ ┌─────────────┐
+                    │ File       │ │ PII      │ │ Policy    │ │ DB Writer   │
+                    │ Ingestion  │ │ Redactor │ │ Retriever │ │ MCP :8767   │
+                    │ MCP :8765  │ │ MCP:8766 │ │ MCP :8768 │ │ compliance_ │
+                    │ read-only  │ │ Presidio │ │ pgvector  │ │ user (DML)  │
+                    └────────────┘ └──────────┘ │ reader    │ └──────┬──────┘
+                                               └─────┬─────┘        │ SQL
+                                                     │ SQL          │
+                                                     ▼              ▼
                   ┌────────────────────────────────────────────────────────────────┐
-                  │ PostgreSQL 17 - compliance schema (loopback 127.0.0.1:55432)   │
+                  │ PostgreSQL 17 + pgvector - compliance schema (127.0.0.1:55432)│
+                  │  policy_chunks  public corpus, 14 clauses, HNSW cosine index   │
                   │  compliance_owner   DDL / Alembic migrations                   │
                   │  compliance_user    INSERT + lifecycle UPDATE, no DELETE       │
-                  │  compliance_reader  SELECT only (inspect_audits CLI)           │
+                  │  compliance_reader  SELECT only (audits + policy search)       │
                   └────────────────────────────────────────────────────────────────┘
 ```
 
 Gemini is invoked by a LangGraph node, never by an MCP server. Tool execution is
 deterministic and isolated; the LLM cannot read files, run SQL, or see raw PII.
+Policy retrieval runs only after redaction, and the retrieved clauses are passed
+to Gemini as a citation basis.
 
 ### Quickstart (all phases)
 
 ```powershell
-docker compose up -d                                              # PostgreSQL
-.\.venv\Scripts\alembic.exe upgrade head                           # schema + queue tables
-.\.venv\Scripts\python.exe -m scripts.run_all_servers              # MCP servers
+docker compose up -d                                              # PostgreSQL + pgvector
+.\.venv\Scripts\alembic.exe upgrade head                           # schema + queue + policy tables
+.\.venv\Scripts\python.exe -m scripts.ingest_policies              # 14-clause policy corpus
+.\.venv\Scripts\python.exe -m scripts.run_all_servers              # four MCP servers
 .\.venv\Scripts\python.exe -m scripts.run_audit data/raw --auto-approve
 .\.venv\Scripts\python.exe -m scripts.inspect_audits --limit 5 --detail
 .\.venv\Scripts\python.exe -m tests.eval_agent --offline
 .\.venv\Scripts\python.exe -m scripts.run_api                      # REST API + worker
+.\.venv\Scripts\python.exe -m scripts.verify_phase6                # live RAG verification
+.\.venv\Scripts\python.exe -m scripts.verify_phase7                # live SRE/export verification
 .\.venv\Scripts\python.exe -m scripts.stop_all_servers
 ```
 
 ### Engineering trade-offs & security guarantees
 
-- **Privacy by design:** Presidio redaction always runs before Gemini. `raw_text`
-  is cleared from graph state immediately after redaction, so no raw PII reaches
-  the LLM prompt, PostgreSQL, or JSON logs.
+- **Privacy by design:** Presidio redaction always runs before policy retrieval
+  and Gemini. `raw_text` is cleared from graph state immediately after redaction,
+  so no raw PII reaches the vector database, the LLM prompt, PostgreSQL, or JSON
+  logs.
 - **Deterministic control:** Presidio is authoritative for PII; the LLM only
   classifies already-redacted text into a validated risk schema.
+- **Grounded citations:** a fourth read-only MCP server searches `policy_chunks`
+  as `compliance_reader`; only retrieved `clause_code` values survive grounding,
+  so persisted `regulation_refs` are traceable to real corpus rows.
 - **Append-only evidence:** `transcripts`, `pii_findings`, `risk_findings`, and
   `audit_events` are insert-only for the app role. `transcript_id` is an
   idempotency key; replay returns the stored row, and changed content conflicts.
 - **Least privilege:** `compliance_owner` (DDL), `compliance_user` (DML), and
-  `compliance_reader` (SELECT/read-only transactions) are separate roles.
+  `compliance_reader` (SELECT/read-only transactions) are separate roles. The
+  app and reader roles can only `SELECT` `policy_chunks`.
 - **Local trust boundary:** all MCP traffic is bearer-authenticated on loopback;
   `/healthz` and `/readyz` expose no transcript or database contents.
-- **Cost and continuity:** Gemini free tier only, plus an offline deterministic
-  analyzer when no key is configured; no paid API is ever required.
-- **Trade-offs:** three processes need supervision/health checks; the local
+- **Cost and continuity:** Gemini free tier only, local CPU embeddings
+  (`BAAI/bge-small-en-v1.5` via fastembed) with a deterministic `hash-v1`
+  fallback, plus an offline deterministic analyzer when no key is configured; no
+  paid API is ever required.
+- **Trade-offs:** four processes need supervision/health checks; the local
   shared secret is not a production identity system; rule-based offline risk
-  analysis is less nuanced than an LLM.
+  analysis is less nuanced than an LLM; a failed retrieval degrades to an empty
+  policy basis instead of blocking the audit.
 
 ### Project layout
 
@@ -90,18 +109,23 @@ autonomous-compliance-agent/
 │   ├── graph.py                      # state machine + human-review gate
 │   └── checkpoint.py                 # AsyncPostgresSaver durable checkpoints
 ├── agent/clients/, prompts/, schemas/ # reserved for future expansion
-├── api/                              # FastAPI REST service (Phase 5)
-│   ├── app.py                        # app factory, lifespan, worker task
+├── api/                              # FastAPI REST service (Phase 5/7)
+│   ├── app.py                        # app factory, lifespan, /metrics
 │   ├── auth.py                       # shared-secret bearer authentication
-│   ├── routes.py                     # /api/v1/audits endpoints
+│   ├── export.py                     # read-only CSV/JSON auditor reports
+│   ├── metrics.py                    # reader-role aggregates + Prometheus text
+│   ├── routes.py                     # /api/v1/audits, metrics, export endpoints
 │   └── schemas.py                    # request/response models
 ├── contracts/                        # Pydantic tool contracts + enums
 ├── core/                             # typed settings, JSON logging, paths
+│   ├── embeddings.py                 # fastembed CPU + deterministic hash fallback
+│   └── policies.py                   # policy corpus parser + chunking
 ├── mcp_servers/
 │   ├── common/                       # FastMCP runtime, auth, health, errors
 │   ├── file_ingestion/               # service.py + server.py
 │   ├── pii_redactor/                 # Presidio service + server
-│   └── db_writer/                    # transactional service + server
+│   ├── db_writer/                    # transactional service + server
+│   └── policy_retriever/             # read-only pgvector service + server :8768
 ├── worker/                           # durable SKIP LOCKED job queue (Phase 5)
 │   ├── queue.py                      # atomic claim + stale-lock recovery
 │   └── runner.py                     # audit job execution + review lifecycle
@@ -109,14 +133,16 @@ autonomous-compliance-agent/
 │   ├── init/
 │   │   ├── 01_roles.sh               # least-privilege roles + grants
 │   │   ├── 02_schema.sh              # runs the baseline schema as owner
+│   │   ├── 03_pgvector.sh            # CREATE EXTENSION vector (superuser)
 │   │   └── sql/02_schema.sql         # tables, constraints, comments, indexes
-│   ├── migrations/                   # Alembic (0001 baseline, 0002 durable jobs)
-│   ├── models/                       # SQLAlchemy ORM models
+│   ├── migrations/                   # Alembic (0001 baseline, 0002 jobs, 0003 policies)
+│   ├── models/                       # SQLAlchemy ORM models (incl. policy_chunks)
 │   ├── repositories/                 # transactional audit repository
 │   ├── base.py
 │   ├── session.py
 │   └── errors.py
 ├── data/
+│   ├── policies/                     # committed FINRA/SEC/GDPR corpus (14 clauses)
 │   ├── raw/                          # untrusted input (git-ignored; may contain PII)
 │   ├── processed/                    # redacted outputs (git-ignored)
 │   └── quarantine/                   # rejected/unparseable files
@@ -125,6 +151,7 @@ autonomous-compliance-agent/
 │   ├── integration/
 │   └── eval_agent.py                 # synthetic-transcript evaluation harness
 ├── docs/adr/                         # architecture decision records
+├── .github/workflows/ci.yml           # free GitHub Actions CI pipeline
 ├── scripts/                          # start/stop/run/verify the stack
 ├── logs/                             # structured JSON logs (git-ignored)
 ├── alembic.ini
@@ -247,8 +274,9 @@ pip install -r requirements-dev.txt
 
 ## Phase 2: MCP tool servers
 
-Phase 2 adds the deterministic tool boundary. All three servers run as separate,
-loopback-only processes over MCP Streamable HTTP (SSE is selectable in config).
+Phase 2 adds the deterministic tool boundary. The three original servers run as
+separate, loopback-only processes over MCP Streamable HTTP (SSE is selectable in
+config); Phase 6 adds a fourth read-only server on `8768`.
 
 | Server | Port | Tool | Privilege |
 |---|---|---|---|
@@ -261,7 +289,7 @@ loopback-only processes over MCP Streamable HTTP (SSE is selectable in config).
 PowerShell (from the repository root):
 
 ```powershell
-# Terminal 1 - start all three servers, wait for /readyz, then supervise them
+# Terminal 1 - start all four servers, wait for /readyz, then supervise them
 .\.venv\Scripts\python.exe -m scripts.run_all_servers
 
 # Terminal 2 - live end-to-end verification (health, auth, redaction, DB, cleanup)
@@ -320,8 +348,8 @@ changes belong in `db/migrations/versions/` and run as `compliance_owner`.
 
 ## Phase 3: LangGraph agent, evaluation, and CLI
 
-The agent orchestrates the three MCP servers through a typed LangGraph state
-machine: `ingest → redact → analyze → human review → persist`. `raw_text` lives
+The agent orchestrates the four MCP servers through a typed LangGraph state
+machine: `ingest → redact → retrieve → analyze → human review → persist`. `raw_text` lives
 only in memory and is cleared by the redaction node before any LLM call or
 database write. HIGH/CRITICAL findings interrupt the graph (MemorySaver
 checkpointer) unless `--auto-approve` is supplied.
@@ -348,8 +376,10 @@ Acceptance results:
   human-review approve and deny paths, and zero raw PII in PostgreSQL.
 
 `agent/analyzer.py` uses the current Gemini Flash model (pinned to
-`gemini-3.8-flash` in `.env`/`.env.example`) via `.with_structured_output(...)`
-when a real `GEMINI_API_KEY` is configured. Live token counts are read from
+`gemini-3.1-flash-lite` in `.env`/`.env.example`) via `.with_structured_output(...)`
+when a real `GEMINI_API_KEY` is configured. The 3.5/3.6/3.7/3.8 Flash family has
+returned HTTP 503 on the free tier, and 2.5 Flash is retired (404); Flash Lite
+3.1 is the verified working default. Live token counts are read from
 `AIMessage.usage_metadata` with a `response_metadata` fallback, and Gemini 3+
 reasoning is bounded with `thinking_level="low"` so classification stays fast.
 `AGENT_LLM_MODE=gemini` forces this path, `auto` uses it whenever a real key is
@@ -387,6 +417,7 @@ also has `default_transaction_read_only = on`; grants are the hard boundary.
 | `compliance.pii_findings` | Entity type, offsets, placeholder, confidence - never raw values |
 | `compliance.risk_findings` | Regulatory findings derived only from redacted text |
 | `compliance.audit_events` | Append-only operational event log |
+| `compliance.policy_chunks` | Public policy corpus: clause code, text, `vector(384)` embedding, HNSW cosine index |
 
 `db/init/` is a **one-time bootstrap** for a fresh volume. From Phase 2 onward,
 every schema change is an Alembic migration in `db/migrations/`; do not edit
@@ -396,16 +427,18 @@ every schema change is an Alembic migration in `db/migrations/`; do not edit
 
 ## Data-handling invariants
 
-1. Raw transcripts stay in `data/raw/` and never enter PostgreSQL, logs, or a
-   Gemini prompt.
-2. Presidio redaction runs before any LLM call. Gemini receives redacted text
-   only.
+1. Raw transcripts stay in `data/raw/` and never enter PostgreSQL, logs, the
+   vector database, or a Gemini prompt.
+2. Presidio redaction runs before policy retrieval and any LLM call. Gemini
+   receives redacted text only.
 3. `pii_findings` stores locations and placeholders, never matched values.
 4. `audit_events` is append-only; the app role has no `UPDATE`/`DELETE`.
 5. Paths are validated and confined to `data/raw/` (no traversal, no symlink
    escapes) in the File Ingestion MCP.
 6. Input size/extension allow-lists and JSON schema checks run at the boundary.
-7. Secrets come from `.env`; nothing is hard-coded in Python. `.env` and the
+7. The Policy Retriever refuses obviously unredacted queries (email, phone, SSN,
+   card, IBAN) before embedding, and never logs query text.
+8. Secrets come from `.env`; nothing is hard-coded in Python. `.env` and the
    contents of `data/` are git-ignored.
 
 ---
@@ -422,8 +455,11 @@ every schema change is an Alembic migration in `db/migrations/`; do not edit
 | Destructive reset | `docker compose down -v` |
 | Start MCP stack | `python -m scripts.run_all_servers` |
 | Stop MCP stack | `python -m scripts.stop_all_servers` |
+| Ingest policy corpus | `python -m scripts.ingest_policies` |
 | Verify Phase 2 live | `python -m scripts.verify_phase2` |
 | Verify Phase 3 live | `python -m scripts.verify_phase3` |
+| Verify Phase 6 live | `python -m scripts.verify_phase6` |
+| Verify Phase 7 live | `python -m scripts.verify_phase7` |
 | Audit one transcript | `python -m scripts.run_audit <path> [--auto-approve]` |
 | Evaluate agent | `python -m tests.eval_agent --offline` |
 | Run unit tests | `pytest -q` |
@@ -473,15 +509,145 @@ checkpoint or job table.
 
 ---
 
+## Phase 6: pgvector policy RAG & Policy Retriever MCP
+
+Risk findings are now grounded in real retrieved regulatory clauses instead of
+generic labels. Phase 6 adds retrieval *after* redaction and before analysis, so
+the vector database only ever sees redacted text.
+
+### Implemented
+
+- **pgvector in the existing container:** `pgvector/pgvector:pg17` on the same
+  loopback port `127.0.0.1:55432`, preserving the named data volume.
+  `db/init/03_pgvector.sh` runs `CREATE EXTENSION vector` as the bootstrap
+  superuser (the extension is untrusted, so there is no `ALTER EXTENSION ...
+  OWNER`); it was also applied once manually to the existing volume.
+- **Migration `0003_phase6_pgvector_policies`:** creates
+  `compliance.policy_chunks` (`chunk_id` UUID5, `framework`, `clause_code`,
+  `chunk_index`, `title`, `content`, `embedding vector(384)`, `embedding_model`,
+  `created_at`), an HNSW cosine index, and least-privilege grants — app and
+  reader roles have `SELECT` only; the owner performs ingestion.
+- **Corpus and embedding:** 14 clauses in `data/policies/` covering FINRA 2210,
+  SEC fiduciary/disclosure rules, and GDPR/PII handling. `core/policies.py`
+  parses Markdown front matter and chunks deterministically. `core/embeddings.py`
+  uses local CPU `fastembed` `BAAI/bge-small-en-v1.5` (cached under
+  `.cache/fastembed`) with a deterministic `hash-v1` fallback; the exact model
+  is persisted per chunk and recreated by the retriever, so query and corpus
+  vectors cannot diverge.
+- **Idempotent ingestion:** `python -m scripts.ingest_policies` upserts by
+  deterministic `(clause_code, chunk_index)` IDs; re-runs update in place with
+  no duplicates.
+- **Fourth MCP server:** `mcp_servers/policy_retriever/` listens on loopback
+  `:8768` over Streamable HTTP with the shared bearer secret and `/healthz` /
+  `/readyz`. Its `retrieve_relevant_policies(redacted_query, top_k=4)` tool
+  searches with `compliance_reader`, returns ranked `clause_code`, `framework`,
+  `title`, `content`, and `similarity_score`, rejects obvious raw PII before
+  embedding, and emits safe errors only.
+- **Grounded analysis:** `agent/graph.py` adds a `retrieve` node between
+  `redact` and `analyze` (with a hard raw-text guard). `agent/analyzer.py` passes
+  clauses to Gemini (and to the deterministic analyzer), drops invented
+  code-like flags, and cites only retrieved `clause_code` values in
+  `regulatory_flags` and the summary. Retrieval failure degrades to an empty
+  policy basis instead of breaking an audit.
+- **Lifecycle:** `8768` is registered in `core/config.py`, `agent/mcp_client.py`,
+  `api/app.py`, `scripts/run_all_servers.py`, and `stop_all_servers.py` (which
+  now terminates the supervisor first for graceful child shutdown).
+
+### Run and verify
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.ingest_policies
+.\.venv\Scripts\python.exe -m scripts.run_all_servers
+.\.venv\Scripts\python.exe -m scripts.verify_phase6
+.\.venv\Scripts\python.exe -m scripts.stop_all_servers
+```
+
+`python -m scripts.verify_phase6` writes `logs/phase6_verification.json`:
+**PASS — 38/38 checks**, including pgvector/HNSW/grants, all four ready
+endpoints, reader-role identity, 14 chunks and a single embedding model,
+Presidio removal of every synthetic PII value, GDPR codes for the PII-heavy
+audit and real FINRA/SEC codes for the high-risk audit, code citations in
+flags/summary and in persisted `risk_findings.regulation_refs`, and zero raw PII
+in `policy_chunks` or retriever logs.
+
+Additional results: `pytest -q` **34 passed**; `tests.eval_agent --offline`
+**PASS** (PII leakage 0.0%, schema compliance 100%, end-to-end success 100%);
+a live `gemini-3.1-flash-lite` audit returned four retrieved codes, all cited in
+flags and summary, 1,224 tokens, `db_status=PERSISTED`.
+
+> **Edge case:** `data/raw/sample_05_edge_case.txt` retains the deliberately
+> invalid `123-45-6789` after redaction (Presidio does not treat it as valid
+> PII). The retriever's guard rejects that query, the graph degrades gracefully
+> with no policy basis, and the audit still completes successfully.
+
+---
+
+## Phase 7: SRE observability, auditor exports, and CI
+
+### Implemented
+
+- **Metrics (`api/metrics.py`):** `GET /metrics` renders standard Prometheus text
+  (unauthenticated scrape; aggregate counters and real clause codes only), and
+  bearer-protected `GET /api/v1/metrics/summary` returns the same data as JSON.
+  Every query runs as **`compliance_reader`** (the module asserts the connected
+  role); `compliance_owner` is never used. Exposed gauges: audit runs by terminal
+  status and risk level, PII entities masked by entity type, top cited real
+  `clause_code` values (joined against `policy_chunks`), and job queue depth by
+  `audit_jobs.status`. Prometheus label values are escaped; no transcript text or
+  PII value can reach a metric.
+- **Auditor export (`api/export.py`):** bearer-protected
+  `GET /api/v1/audits/export?format=csv|json` with optional
+  `?risk_level=HIGH` and `?limit=` (1–5000). Rows contain `run_id`, `created_at`,
+  `risk_level`, real `regulation_refs`, `redaction_count`, and the already
+  redacted risk `summary`. A final pattern scrub replaces any raw email, phone,
+  SSN, card, or IBAN that might appear in a summary with `[REDACTED]`.
+  Responses are streamed as downloadable `text/csv` or `application/json`.
+- **CI (`.github/workflows/ci.yml`):** free `ubuntu-latest` runner with a
+  `pgvector/pgvector:pg17` Postgres service on `55432`; Python 3.12; then
+  `alembic upgrade head`, `python -m scripts.ingest_policies`, `ruff check .`,
+  `ruff format --check .`, `mypy .`, `pytest -q`, and
+  `python -m tests.eval_agent --offline`. `AGENT_LLM_MODE=deterministic` and
+  `POLICY_EMBEDDING_BACKEND=hash` mean **no API key, no network model call, and
+  $0 cost**; only throwaway CI database passwords are used.
+- **Live verification (`scripts/verify_phase7.py`):** starts the four MCP servers
+  and the FastAPI service, runs one fresh offline audit, compares every endpoint
+  to direct read-only SQL, checks 401 on unauthenticated `/api/v1/*`, scans all
+  endpoint bodies for raw PII, then stops everything and confirms ports closed.
+
+### Run and verify
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.run_all_servers
+.\.venv\Scripts\python.exe -m scripts.run_api
+.\.venv\Scripts\python.exe -m scripts.verify_phase7
+```
+
+`python -m scripts.verify_phase7` writes `logs/phase7_verification.json`:
+**PASS — 37/37 checks**, including all five readiness endpoints, exact SQL-vs-
+endpoint count parity, reader-role identity, Prometheus series, CSV/JSON row
+counts and risk filtering, 401 enforcement on three protected routes, zero raw
+PII in every response, and clean shutdown of ports 8080 and all MCP ports.
+
+> **Windows port note:** Windows occasionally reserves a TCP range that includes
+> `8765–8768` (`netsh interface ipv4 show excludedportrange protocol=tcp`). In
+> that case set `FILE_INGESTION_MCP_PORT`, `PII_REDACTOR_MCP_PORT`,
+> `DB_WRITER_MCP_PORT`, and `POLICY_RETRIEVER_MCP_PORT` in the local `.env` to
+> free ports (e.g. `8801–8804`); all code and verification read these from
+> settings. The documented defaults remain `8765–8768`.
+
+---
+
 ## Deliberate deviations from the brief
 
 | Brief | Implemented | Why |
 |---|---|---|
-| `gemini-1.5-flash` | `gemini-3.8-flash` (env-overridable) | 1.5/2.5 Flash are retired for new API clients (404). 3.8 Flash is the current free-tier default; 3.6 Flash is a verified fallback when 3.8 is overloaded (503/504). |
+| `gemini-1.5-flash` | `gemini-3.1-flash-lite` (env-overridable) | 1.5/2.5 Flash are retired for new API clients (404), and the 3.5–3.8 Flash family returned 503 on the free tier. Flash Lite 3.1 is the verified working default. |
 | `mcp` 2.x (latest) | `mcp==1.30.0` | `langchain-mcp-adapters==0.3.2` requires `mcp<2.0`; pinned for a working dependency set. |
 | unspecified | Python 3.12 | Presidio requires `<3.15`; 3.12 is the most compatible target. |
-| "strict read/write roles" | 3 roles + column-scoped grants | Separates DDL (migrations), DML (writer), and read-only auditing. |
+| "strict read/write roles" | 3 roles + column-scoped grants | Separates DDL (migrations), DML (writer), and read-only auditing/policy search. |
 | unspecified | `pydantic-settings`, `structlog`, `tenacity`, Alembic | Typed settings, structured logs, retry policy, and versioned migrations are required for the enterprise constraints. |
+| unspecified | pgvector + fastembed CPU embeddings | Keeps Phase 6 at $0: no embedding API, no paid vector service, fully local. |
+| unspecified | GitHub Actions + hash embeddings in CI | Free hosted runners, deterministic offline evaluation, and no secrets in CI. |
 
 ## Phase roadmap
 
@@ -497,4 +663,8 @@ checkpoint or job table.
   architecture/README polish, consolidated project notes.
 - **Phase 5 (complete):** Postgres checkpoints, `SKIP LOCKED` durable queue,
   FastAPI REST service, hard-crash recovery verification.
-- **Future:** CI pipelines, retention/export jobs, and operational runbooks.
+- **Phase 6 (complete):** pgvector policy RAG, local CPU embeddings, fourth
+  read-only MCP server, grounded clause citations, live verification.
+- **Phase 7 (complete):** Prometheus/JSON metrics, CSV/JSON auditor exports,
+  free GitHub Actions CI, and 37/37 live verification.
+- **Future:** retention/export schedules and operational runbooks.

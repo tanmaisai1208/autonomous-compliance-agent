@@ -18,7 +18,10 @@ name: compliance-agent
 
 services:
   postgres:
-    image: postgres:17-alpine
+    # Official PostgreSQL 17 image with pgvector preinstalled. It is wire- and
+    # volume-compatible with postgres:17-alpine, so the existing named volume
+    # (and its three-role bootstrap) is preserved across the image swap.
+    image: pgvector/pgvector:pg17
     container_name: compliance-postgres
     restart: unless-stopped
 

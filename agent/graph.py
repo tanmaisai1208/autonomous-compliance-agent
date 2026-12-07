@@ -1,10 +1,13 @@
-"""LangGraph state machine orchestrating the three MCP servers.
+"""LangGraph state machine orchestrating the four local MCP servers.
 
 Guarantees:
-* Raw text is cleared by ``redact_node`` before ``analyze_risk_node`` runs.
+* Raw text is cleared by ``redact_node`` before any policy or LLM call.
+* Policy retrieval runs only after that guard, so the vector database can
+  never receive raw transcript text.
 * Analysis and persistence receive only redacted text plus PII metadata.
 * HIGH/CRITICAL findings pause at a human-review gate unless auto-approved.
-* Transient failures are retried with a bounded attempt count.
+* Transient failures are retried with a bounded attempt count; policy
+  retrieval degrades to an empty corpus rather than breaking an audit.
 """
 
 from __future__ import annotations
@@ -116,6 +119,50 @@ def build_graph(
             # LangGraph serializes into the durable checkpoint.
             return {**_fail(state, "redact", exc), "raw_text": None}
 
+    async def retrieve_policies_node(state: AgentState) -> dict[str, Any]:
+        # Defense in depth: never embed or query with unredacted text.
+        if state.get("raw_text") is not None:
+            return _fail(state, "retrieve", AnalysisGuardError("raw text present"))
+        redacted_text = state.get("redacted_text")
+        if not redacted_text:
+            return _fail(state, "retrieve", ValueError("missing redacted text"))
+        try:
+            result = await bridge.call(
+                "retrieve_relevant_policies",
+                {
+                    "redacted_query": redacted_text,
+                    "top_k": settings.policy_top_k,
+                },
+            )
+            policies = [
+                dict(item)
+                for item in result.get("results") or []
+                if isinstance(item, dict) and item.get("clause_code")
+            ]
+            LOGGER.info(
+                "policy_retrieval_grounded",
+                policy_count=len(policies),
+                clause_codes=[str(item.get("clause_code")) for item in policies],
+            )
+            return {
+                "retrieved_policies": policies,
+                "policy_query": redacted_text,
+                "failed_node": None,
+            }
+        except Exception as exc:
+            # RAG is an enhancement, not a hard dependency: an unavailable
+            # retriever must not block the compliance audit itself.
+            LOGGER.warning(
+                "policy_retrieval_degraded",
+                error_type=type(exc).__name__,
+                redacted_chars=len(redacted_text),
+            )
+            return {
+                "retrieved_policies": [],
+                "policy_query": redacted_text,
+                "failed_node": None,
+            }
+
     async def analyze_risk_node(state: AgentState) -> dict[str, Any]:
         if state.get("raw_text") is not None:
             return _fail(state, "analyze", AnalysisGuardError("raw text present"))
@@ -123,7 +170,11 @@ def build_graph(
         if not redacted_text:
             return _fail(state, "analyze", ValueError("missing redacted text"))
         try:
-            result = await analyzer.analyze(redacted_text, dict(state.get("pii_metadata") or {}))
+            result = await analyzer.analyze(
+                redacted_text,
+                dict(state.get("pii_metadata") or {}),
+                policies=list(state.get("retrieved_policies") or []),
+            )
             return {
                 "risk_analysis": result.analysis,
                 "analysis_prompt": result.prompt,
@@ -220,6 +271,7 @@ def build_graph(
     for name, node in (
         ("ingest", ingest_node),
         ("redact", redact_node),
+        ("retrieve", retrieve_policies_node),
         ("analyze", analyze_risk_node),
         ("review", human_review_gate),
         ("persist", persist_node),
@@ -236,8 +288,13 @@ def build_graph(
     )
     builder.add_conditional_edges(
         "redact",
-        lambda state: _route_after(state, "redact", "analyze", max_attempts),
-        {"retry": "redact", "next": "analyze", "error": "error"},
+        lambda state: _route_after(state, "redact", "retrieve", max_attempts),
+        {"retry": "redact", "next": "retrieve", "error": "error"},
+    )
+    builder.add_conditional_edges(
+        "retrieve",
+        lambda state: _route_after(state, "retrieve", "analyze", max_attempts),
+        {"retry": "retrieve", "next": "analyze", "error": "error"},
     )
     builder.add_conditional_edges(
         "analyze",

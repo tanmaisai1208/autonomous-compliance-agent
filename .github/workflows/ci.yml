@@ -1,0 +1,96 @@
+name: CI
+
+# Free GitHub-hosted runners only. No paid service, no secrets, no external
+# model API: the deterministic analyzer and hash embeddings keep the pipeline
+# at $0 and fully reproducible.
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: compliance_db
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d compliance_db"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      AGENT_LLM_MODE: deterministic
+      POLICY_EMBEDDING_BACKEND: hash
+      GEMINI_API_KEY: ci-placeholder-no-network-calls
+      CI_DB_PASSWORD: ci-only-password
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+
+      - name: Configure local-only environment
+        run: |
+          cp .env.example .env
+          sed -i 's|^DB_PORT=.*|DB_PORT=55432|' .env
+          sed -i -E "s|^([A-Z_]*PASSWORD)=.*|\1=${CI_DB_PASSWORD}|" .env
+
+      - name: Apply Alembic migrations
+        run: alembic upgrade head
+
+      - name: Ingest policy corpus (local hash embeddings)
+        run: python -m scripts.ingest_policies
+
+      - name: Lint
+        run: ruff check .
+
+      - name: Check formatting
+        run: ruff format --check .
+
+      - name: Type-check
+        run: mypy .
+
+      - name: Unit tests
+        run: pytest -q
+
+      - name: Offline agent evaluation (MCP stack started locally)
+        run: |
+          mkdir -p logs
+          python -m scripts.run_all_servers > logs/ci-mcp.log 2>&1 &
+          for port in 8765 8766 8767 8768; do
+            ready=0
+            for attempt in $(seq 1 90); do
+              if curl -fsS "http://127.0.0.1:${port}/readyz" | grep -q '"status":"ready"'; then
+                ready=1
+                break
+              fi
+              sleep 1
+            done
+            test "$ready" -eq 1
+          done
+          python -m tests.eval_agent --offline
+
+      - name: Stop MCP stack
+        if: always()
+        run: python -m scripts.stop_all_servers || true

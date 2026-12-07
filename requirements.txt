@@ -35,6 +35,14 @@ psycopg[binary,pool]==3.3.9
 langgraph-checkpoint-postgres==3.2.1
 alembic==1.20.1
 
+# --- Policy RAG (Phase 6) ------------------------------------------------------
+# pgvector SQLAlchemy type + HNSW search; the extension itself is installed by
+# db/init/03_pgvector.sh (or once manually on an existing volume).
+pgvector==0.5.1
+# CPU-only ONNX embeddings; no API key and no per-query cost. The first run
+# downloads the pinned BAAI/bge-small-en-v1.5 model into .cache/fastembed.
+fastembed==0.9.1
+
 # --- Configuration / validation / resilience -----------------------------------
 pydantic==2.14.3
 pydantic-settings==2.16.3

@@ -21,6 +21,11 @@ from agent.state import RiskAnalysis
 
 LOGGER = get_logger(__name__)
 
+_MAX_FLAGS = 20
+_MAX_SUMMARY_CHARS = 4000
+_MAX_POLICY_CONTENT_CHARS = 1200
+_POLICY_CODE_RE = re.compile(r"^(?:FINRA|SEC|GDPR)-[A-Z0-9-]{2,64}$")
+
 _FLAG_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "UNAUTHORIZED_FINANCIAL_ADVICE",
@@ -66,6 +71,7 @@ class AnalysisResult:
     prompt: str
     mode: str
     token_usage: dict[str, int]
+    policy_citations: list[str]
 
 
 class RiskAnalyzer(Protocol):
@@ -73,10 +79,36 @@ class RiskAnalyzer(Protocol):
         self,
         redacted_text: str,
         pii_metadata: dict[str, Any],
+        policies: list[dict[str, Any]] | None = None,
     ) -> AnalysisResult: ...
 
 
-def build_prompt(redacted_text: str, pii_metadata: dict[str, Any]) -> str:
+def _policy_basis_block(policies: list[dict[str, Any]]) -> str:
+    """Render retrieved public clauses for the prompt; never contains PII."""
+    if not policies:
+        return (
+            "POLICY BASIS: none retrieved. Do not cite any clause code; use "
+            "generic UPPER_SNAKE risk labels only.\n"
+        )
+    lines = ["POLICY BASIS (retrieved from the local regulatory corpus):"]
+    for policy in policies:
+        code = str(policy.get("clause_code") or "").strip().upper()
+        if not code:
+            continue
+        framework = str(policy.get("framework") or "").strip().upper()
+        title = " ".join(str(policy.get("title") or "").split())
+        content = " ".join(str(policy.get("content") or "").split())
+        if len(content) > _MAX_POLICY_CONTENT_CHARS:
+            content = content[: _MAX_POLICY_CONTENT_CHARS - 3].rstrip() + "..."
+        lines.append(f"- {code} [{framework}] {title}: {content}")
+    return "\n".join(lines) + "\n"
+
+
+def build_prompt(
+    redacted_text: str,
+    pii_metadata: dict[str, Any],
+    policies: list[dict[str, Any]] | None = None,
+) -> str:
     """Build the only payload sent to Gemini; it contains no raw text."""
     counts = pii_metadata.get("entities_found", {})
     safe_counts = {
@@ -90,9 +122,62 @@ def build_prompt(redacted_text: str, pii_metadata: dict[str, Any]) -> str:
         "advice, missing disclosures, aggressive sales tactics, and data "
         "mishandling. Only use the redacted text and entity counts below; never "
         "invent personal data.\n\n"
+        "POLICY CITATION RULES:\n"
+        "* In regulatory_flags, include concise UPPER_SNAKE risk labels AND the "
+        "clause_code of every POLICY BASIS clause you rely on.\n"
+        "* Only cite clause_code values listed under POLICY BASIS; never invent "
+        "a code or framework.\n"
+        "* The summary must name the clause_code values that support the "
+        "finding.\n\n"
         f"REDACTED TRANSCRIPT:\n{redacted_text}\n\n"
-        f"DETECTED PII ENTITY COUNTS: {json.dumps(safe_counts, sort_keys=True)}\n"
+        f"DETECTED PII ENTITY COUNTS: {json.dumps(safe_counts, sort_keys=True)}\n\n"
+        f"{_policy_basis_block(list(policies or []))}"
     )
+
+
+def _looks_like_policy_code(value: str) -> bool:
+    return _POLICY_CODE_RE.fullmatch(value.strip().upper()) is not None
+
+
+def _ground_analysis(
+    analysis: RiskAnalysis,
+    policies: list[dict[str, Any]],
+) -> tuple[RiskAnalysis, list[str]]:
+    """Keep only real retrieved clause codes and cite them in flags + summary.
+
+    Gemini can hallucinate a plausible-looking code. Any code-like flag that is
+    not in the retrieved corpus is dropped, and every retrieved clause code is
+    added so persisted ``regulation_refs`` are traceable to real rows.
+    """
+    allowed: list[str] = []
+    for policy in policies:
+        code = str(policy.get("clause_code") or "").strip().upper()
+        if code and code not in allowed:
+            allowed.append(code)
+
+    supplied = [
+        str(flag).strip().upper() for flag in analysis.regulatory_flags if str(flag).strip()
+    ]
+    semantic = [flag for flag in supplied if not _looks_like_policy_code(flag)]
+    cited = [flag for flag in supplied if _looks_like_policy_code(flag) and flag in allowed]
+    if allowed:
+        flags = list(dict.fromkeys([*cited, *allowed, *semantic]))[:_MAX_FLAGS]
+    else:
+        # No corpus basis: suppress invented codes but keep semantic labels.
+        flags = list(dict.fromkeys(semantic))[:_MAX_FLAGS]
+
+    summary = analysis.summary.strip()
+    if allowed and not all(code in summary for code in allowed):
+        suffix = " Policy basis: " + ", ".join(allowed) + "."
+        summary = summary[: _MAX_SUMMARY_CHARS - len(suffix)].rstrip() + suffix
+
+    grounded = RiskAnalysis(
+        risk_level=analysis.risk_level,
+        regulatory_flags=flags,
+        summary=summary,
+        requires_human_review=analysis.requires_human_review,
+    )
+    return grounded, allowed
 
 
 def _usage_dict(callback: UsageMetadataCallbackHandler) -> dict[str, int]:
@@ -156,8 +241,14 @@ class GeminiRiskAnalyzer:
             RiskAnalysis, method="json_schema", include_raw=True
         )
 
-    async def analyze(self, redacted_text: str, pii_metadata: dict[str, Any]) -> AnalysisResult:
-        prompt = build_prompt(redacted_text, pii_metadata)
+    async def analyze(
+        self,
+        redacted_text: str,
+        pii_metadata: dict[str, Any],
+        policies: list[dict[str, Any]] | None = None,
+    ) -> AnalysisResult:
+        policy_list = list(policies or [])
+        prompt = build_prompt(redacted_text, pii_metadata, policy_list)
         callback = UsageMetadataCallbackHandler()
         result = await self._structured.ainvoke(prompt, config={"callbacks": [callback]})
         raw_message: Any = result
@@ -176,6 +267,7 @@ class GeminiRiskAnalyzer:
             analysis = (
                 result if isinstance(result, RiskAnalysis) else RiskAnalysis.model_validate(result)
             )
+        analysis, citations = _ground_analysis(analysis, policy_list)
         token_usage = _usage_from_message(raw_message)
         if token_usage["total_tokens"] == 0:
             token_usage = _usage_dict(callback)
@@ -183,6 +275,7 @@ class GeminiRiskAnalyzer:
             "gemini_analysis_completed",
             risk_level=analysis.risk_level,
             flag_count=len(analysis.regulatory_flags),
+            policy_citation_count=len(citations),
             redacted_chars=len(redacted_text),
             total_tokens=token_usage["total_tokens"],
         )
@@ -191,6 +284,7 @@ class GeminiRiskAnalyzer:
             prompt=prompt,
             mode="gemini",
             token_usage=token_usage,
+            policy_citations=citations,
         )
 
 
@@ -201,8 +295,14 @@ class DeterministicRiskAnalyzer:
     operate on redacted text only, so no raw PII can influence the result.
     """
 
-    async def analyze(self, redacted_text: str, pii_metadata: dict[str, Any]) -> AnalysisResult:
-        prompt = build_prompt(redacted_text, pii_metadata)
+    async def analyze(
+        self,
+        redacted_text: str,
+        pii_metadata: dict[str, Any],
+        policies: list[dict[str, Any]] | None = None,
+    ) -> AnalysisResult:
+        policy_list = list(policies or [])
+        prompt = build_prompt(redacted_text, pii_metadata, policy_list)
         flags = [name for name, pattern in _FLAG_PATTERNS if pattern.search(redacted_text)]
         counts = pii_metadata.get("entities_found", {})
         sensitive = sum(
@@ -232,10 +332,12 @@ class DeterministicRiskAnalyzer:
             summary=summary,
             requires_human_review=level in {"HIGH", "CRITICAL"},
         )
+        analysis, citations = _ground_analysis(analysis, policy_list)
         LOGGER.info(
             "deterministic_analysis_completed",
             risk_level=level,
             flag_count=len(flags),
+            policy_citation_count=len(citations),
             redacted_chars=len(redacted_text),
         )
         return AnalysisResult(
@@ -243,6 +345,7 @@ class DeterministicRiskAnalyzer:
             prompt=prompt,
             mode="deterministic_offline",
             token_usage={"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
+            policy_citations=citations,
         )
 
 

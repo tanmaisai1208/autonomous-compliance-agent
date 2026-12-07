@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
+import anyio
 from core.config import PROJECT_ROOT
 from core.logging import get_logger
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from worker import queue
 from worker.runner import checkpoint_snapshot, resume_job
 
 from api.auth import require_bearer
+from api.export import ExportUnavailableError, fetch_export_rows, render_csv, render_json
+from api.metrics import MetricsSummary, MetricsUnavailableError, collect_metrics
 from api.schemas import AuditJobResponse, EnqueueRequest, EnqueueResponse, ReviewRequest
 
 LOGGER = get_logger(__name__)
@@ -68,6 +72,44 @@ async def pending_reviews(request: Request) -> list[AuditJobResponse]:
     settings = request.app.state.settings
     jobs = queue.list_pending_reviews(settings)
     return [await _job_response(request, job) for job in jobs]
+
+
+@router.get("/audits/export")
+async def export_audits(
+    request: Request,
+    format: Literal["csv", "json"] = "csv",
+    risk_level: Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"] | None = None,
+    limit: int = Query(default=500, ge=1, le=5000),
+) -> Response:
+    settings = request.app.state.settings
+    try:
+        rows = await anyio.to_thread.run_sync(
+            partial(fetch_export_rows, settings, risk_level=risk_level, limit=limit)
+        )
+    except ExportUnavailableError as exc:
+        raise HTTPException(status_code=503, detail="Audit export source unavailable") from exc
+    content = render_csv(rows) if format == "csv" else render_json(rows)
+    media_type = "text/csv; charset=utf-8" if format == "csv" else "application/json"
+    LOGGER.info(
+        "api_audits_exported",
+        format=format,
+        risk_level=risk_level,
+        row_count=len(rows),
+    )
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="compliance-audit-export.{format}"'},
+    )
+
+
+@router.get("/metrics/summary", response_model=MetricsSummary)
+async def metrics_summary(request: Request) -> MetricsSummary:
+    settings = request.app.state.settings
+    try:
+        return await anyio.to_thread.run_sync(collect_metrics, settings)
+    except MetricsUnavailableError as exc:
+        raise HTTPException(status_code=503, detail="Metrics source unavailable") from exc
 
 
 @router.get("/audits/{job_id}", response_model=AuditJobResponse)

@@ -1,4 +1,4 @@
-"""LangChain MCP adapter bridge for the three Phase 2 tool servers.
+"""LangChain MCP adapter bridge for the four local tool servers.
 
 The bridge owns connection setup, bearer auth, bounded retries, and safe error
 wrapping. Tool arguments (which may contain raw PII) are never logged: only
@@ -50,6 +50,10 @@ def build_connections(settings: Settings) -> dict[str, Any]:
             "url": settings.mcp_url(settings.db_writer_mcp_port),
             **common,
         },
+        "policy_retriever": {
+            "url": settings.mcp_url(settings.policy_retriever_mcp_port),
+            **common,
+        },
     }
 
 
@@ -78,7 +82,7 @@ def _normalize_result(result: Any) -> dict[str, Any]:
 
 
 class McpToolBridge:
-    """Async context manager exposing the three registered MCP tools."""
+    """Async context manager exposing the four registered MCP tool servers."""
 
     def __init__(self, settings: Settings, *, max_retries: int | None = None) -> None:
         self._settings = settings
@@ -95,7 +99,7 @@ class McpToolBridge:
         self._tools = {tool.name: tool for tool in tools}
         LOGGER.info(
             "mcp_bridge_connected",
-            servers=sorted({"file_ingestion", "pii_redactor", "db_writer"}),
+            servers=sorted({"file_ingestion", "pii_redactor", "db_writer", "policy_retriever"}),
             tools=sorted(self._tools),
         )
         return self

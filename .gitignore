@@ -45,6 +45,7 @@ pip-wheel-metadata/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
+.cache/
 .dmypy.json
 dmypy.json
 .coverage
