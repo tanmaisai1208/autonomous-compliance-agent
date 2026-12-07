@@ -18,6 +18,8 @@ psql \
   --dbname "$POSTGRES_DB" \
   --set=schema="$DB_SCHEMA" \
   --set=owner_user="$DB_OWNER_USER" \
+  --set=app_user="$DB_APP_USER" \
+  --set=reader_user="$DB_READER_USER" \
   <<'SQL'
 \set ON_ERROR_STOP on
 

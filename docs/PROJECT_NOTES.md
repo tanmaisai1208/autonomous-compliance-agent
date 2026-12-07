@@ -365,7 +365,9 @@ Running implementation log for the Autonomous Data Compliance & Auditing Agent.
   requirements, Alembic upgrade, policy ingestion, lint/format/type/tests, and
   offline eval. CI forces `AGENT_LLM_MODE=deterministic` and
   `POLICY_EMBEDDING_BACKEND=hash` with a placeholder key: no secret, no paid
-  API, no model download.
+  API, no model download. The service container mounts `db/init/` and receives
+  all `DB_*` role variables so the three roles, schema, and pgvector extension
+  exist before Alembic runs (the first CI run failed because they did not).
 - **`scripts/verify_phase7.py`:** starts the MCP stack and API itself, waits for
   all five readiness endpoints, creates one fresh offline audit, compares
   endpoint numbers with direct read-only SQL, checks 401 on

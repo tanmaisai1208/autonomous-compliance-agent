@@ -22,8 +22,19 @@ jobs:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: ci-only-password
           POSTGRES_DB: compliance_db
+          # db/init/*.sh run on first boot of this fresh service container.
+          DB_NAME: compliance_db
+          DB_SCHEMA: compliance
+          DB_OWNER_USER: compliance_owner
+          DB_OWNER_PASSWORD: ci-only-password
+          DB_APP_USER: compliance_user
+          DB_APP_PASSWORD: ci-only-password
+          DB_READER_USER: compliance_reader
+          DB_READER_PASSWORD: ci-only-password
         ports:
           - 55432:5432
+        volumes:
+          - ${{ github.workspace }}/db/init:/docker-entrypoint-initdb.d:ro
         options: >-
           --health-cmd "pg_isready -U postgres -d compliance_db"
           --health-interval 10s
