@@ -10,6 +10,7 @@ Design invariants:
 
 from __future__ import annotations
 
+import re
 import threading
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
@@ -24,7 +25,14 @@ from contracts.pii import (
 )
 from core.config import Settings
 from core.logging import get_logger
-from presidio_analyzer import AnalyzerEngine, RecognizerRegistry, RecognizerResult
+from presidio_analyzer import (
+    AnalyzerEngine,
+    EntityRecognizer,
+    Pattern,
+    PatternRecognizer,
+    RecognizerRegistry,
+    RecognizerResult,
+)
 from presidio_analyzer.nlp_engine import NlpEngineProvider
 from presidio_anonymizer import AnonymizerEngine
 from presidio_anonymizer.entities import OperatorConfig
@@ -38,6 +46,130 @@ from mcp_servers.common.errors import InvalidToolInputError, describe_validation
 LOGGER = get_logger(__name__)
 _LAST_FOUR_ENTITIES = frozenset({"CREDIT_CARD", "US_SSN", "PHONE_NUMBER"})
 _MAX_PLACEHOLDER_LENGTH = 256
+
+# Presidio's phone recognizer scores context-free NANP numbers below the
+# configured threshold. A supplementary pattern keeps common US/international
+# formats covered even when the transcript omits words like "phone" or "call".
+_PHONE_PATTERN = Pattern(
+    name="phone_number_without_context",
+    regex=(
+        r"(?<!\d)(?:\+?1[\s.-]?)?"
+        r"(?:\(\d{3}\)|\d{3})[\s.-]?\d{3}[\s.-]?\d{4}(?!\d)"
+    ),
+    score=0.75,
+)
+
+# spaCy's small English model occasionally labels a two-token introduction
+# ("This is Morgan Ellis") as ORGANIZATION. A context-anchored recognizer
+# covers introductions without turning every capitalised pair into PII.
+_NAME_WORD = r"[A-Z][A-Za-z]*(?:[-'\u2019][A-Z][a-z]+)*"
+_INTRO_NAME_RE = re.compile(
+    rf"\b(?:[Tt]his is|[Mm]y name is|[Ii] am|[Ii]'m|[Cc]all me)\s+"
+    rf"(?P<name>{_NAME_WORD}(?:\s+{_NAME_WORD}){{0,2}})"
+)
+_NON_NAME_HEADS = frozenset(
+    {
+        "a",
+        "agent",
+        "an",
+        "advisor",
+        "adviser",
+        "billing",
+        "compliance",
+        "customer",
+        "department",
+        "his",
+        "her",
+        "my",
+        "not",
+        "office",
+        "our",
+        "representative",
+        "sales",
+        "service",
+        "services",
+        "support",
+        "team",
+        "that",
+        "the",
+        "their",
+        "this",
+        "your",
+    }
+)
+_ORGANIZATION_TAILS = frozenset(
+    {
+        "agency",
+        "advisors",
+        "advisers",
+        "association",
+        "bank",
+        "capital",
+        "center",
+        "centre",
+        "company",
+        "corp",
+        "corporation",
+        "department",
+        "division",
+        "fund",
+        "group",
+        "inc",
+        "investments",
+        "llc",
+        "office",
+        "partners",
+        "securities",
+        "service",
+        "services",
+        "support",
+        "team",
+    }
+)
+
+
+class _IntroNameRecognizer(EntityRecognizer):
+    """Detect self-introductions that the NER model labels as organizations."""
+
+    def __init__(self, language: str) -> None:
+        super().__init__(
+            supported_entities=["PERSON"],
+            name="IntroNameRecognizer",
+            supported_language=language,
+        )
+
+    def load(self) -> None:
+        """No model assets are required for the regex-backed recognizer."""
+
+    def analyze(
+        self, text: str, entities: list[str], nlp_artifacts: object = None
+    ) -> list[RecognizerResult]:
+        if "PERSON" not in entities:
+            return []
+        results: list[RecognizerResult] = []
+        for match in _INTRO_NAME_RE.finditer(text):
+            name = match.group("name")
+            words = name.split()
+            if not words:
+                continue
+            if words[0].lower() in _NON_NAME_HEADS:
+                continue
+            if words[-1].lower() in _ORGANIZATION_TAILS:
+                continue
+            start, end = match.span("name")
+            # A fourth capitalised token means the full span is more likely an
+            # organisation or product name, so leave it to the NER model.
+            if re.match(r"\s+[A-Z][a-z]", text[end:]):
+                continue
+            results.append(
+                RecognizerResult(
+                    entity_type="PERSON",
+                    start=start,
+                    end=end,
+                    score=0.95,
+                )
+            )
+        return results
 
 
 @dataclass(slots=True)
@@ -207,6 +339,15 @@ class PiiRedactorService:
             languages=[self._settings.pii_language],
             nlp_engine=nlp_engine,
         )
+        registry.add_recognizer(
+            PatternRecognizer(
+                supported_entity="PHONE_NUMBER",
+                name="UsPhonePatternRecognizer",
+                supported_language=self._settings.pii_language,
+                patterns=[_PHONE_PATTERN],
+            )
+        )
+        registry.add_recognizer(_IntroNameRecognizer(self._settings.pii_language))
         analyzer = AnalyzerEngine(
             nlp_engine=nlp_engine,
             registry=registry,

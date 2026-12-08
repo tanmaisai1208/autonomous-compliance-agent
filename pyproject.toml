@@ -6,7 +6,7 @@
 [tool.ruff]
 target-version = "py312"
 line-length = 100
-src = ["agent", "api", "contracts", "core", "db", "mcp_servers", "scripts", "tests", "worker"]
+src = ["agent", "api", "contracts", "core", "db", "evals", "mcp_servers", "scripts", "tests", "worker"]
 
 [tool.ruff.lint]
 select = [
@@ -19,6 +19,11 @@ select = [
     "ASYNC",  # async pitfalls
     "RUF",    # ruff-specific
 ]
+
+[tool.ruff.lint.per-file-ignores]
+# The eval runner supports direct script execution, which requires a sys.path
+# bootstrap before third-party imports.
+"evals/run_eval.py" = ["E402"]
 
 [tool.pytest.ini_options]
 minversion = "8.0"

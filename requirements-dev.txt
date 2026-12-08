@@ -10,3 +10,6 @@ pytest-cov==7.1.0
 
 ruff==0.17.5
 mypy==2.4.1
+
+# Demo recording (local only; Pillow arrives via Presidio's dependencies)
+imageio-ffmpeg==0.6.0

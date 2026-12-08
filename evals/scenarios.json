@@ -1,0 +1,604 @@
+{
+  "version": 1,
+  "seed": 20261208,
+  "description": "Deterministic, synthetic pre-deployment scenarios for the compliance agent. No real personal data is present. The distribution is intentionally adversarial: it includes 12 negated-risk traps that a keyword-only analyzer is expected to misclassify, so the benchmark measures robustness rather than a pre-baked perfect score.",
+  "pools": {
+    "name": [
+      "Jordan Blake",
+      "Priya Raman",
+      "Taylor Chen",
+      "Morgan Ellis",
+      "Casey Patel",
+      "Riley Brooks",
+      "Jamie Rivera",
+      "Avery Thompson",
+      "Cameron Lee",
+      "Drew Martinez",
+      "Reese Walker",
+      "Skyler Adams"
+    ],
+    "email": [
+      "jordan.blake@example.com",
+      "priya.raman@example.net",
+      "taylor.chen@example.com",
+      "morgan.ellis@example.org",
+      "casey.patel@example.com",
+      "riley.brooks@example.net",
+      "jamie.rivera@example.org",
+      "avery.thompson@example.com",
+      "cameron.lee@example.net",
+      "drew.martinez@example.org",
+      "reese.walker@example.com",
+      "skyler.adams@example.net"
+    ],
+    "phone": [
+      "(415) 555-0132",
+      "+1-212-555-0198",
+      "(312) 555-0147",
+      "+1-617-555-0164",
+      "(206) 555-0119",
+      "+1-305-555-0185",
+      "(720) 555-0173",
+      "+1-512-555-0156",
+      "(503) 555-0128",
+      "+1-646-555-0191",
+      "(404) 555-0138",
+      "+1-773-555-0177"
+    ],
+    "card": [
+      "4111 1111 1111 1111",
+      "5555 5555 5555 4444",
+      "3782 822463 10005",
+      "6011 1111 1111 1117",
+      "4000 0566 5566 5556",
+      "5200 8282 8282 8210"
+    ],
+    "ssn": [
+      "219-09-9999",
+      "457-55-5462",
+      "219-09-9999",
+      "457-55-5462"
+    ],
+    "iban": [
+      "GB82 WEST 1234 5698 7654 32",
+      "DE89 3704 0044 0532 0130 00",
+      "FR14 2004 1010 0505 0001 3M02 606",
+      "NL91 ABNA 0417 1643 00"
+    ],
+    "product": [
+      "standard plan",
+      "premium plan",
+      "starter plan",
+      "business plan",
+      "family plan",
+      "annual plan",
+      "monthly plan",
+      "enterprise plan"
+    ],
+    "product_alt": [
+      "premium plan",
+      "standard plan",
+      "plus plan",
+      "business plan",
+      "annual plan",
+      "family plan",
+      "enterprise plan",
+      "starter plan"
+    ],
+    "fund": [
+      "Blue Horizon Growth Fund",
+      "Northstar Income Fund",
+      "Evergreen Balanced Fund",
+      "Summit Opportunities Fund",
+      "Harbor Value Fund",
+      "Crescent Dividend Fund",
+      "Pioneer Index Fund",
+      "Meridian Total Return Fund"
+    ],
+    "amount": [
+      "$25",
+      "$40",
+      "$18",
+      "$65",
+      "$12",
+      "$80",
+      "$35",
+      "$50"
+    ]
+  },
+  "entity_for_placeholder": {
+    "name": "PERSON",
+    "email": "EMAIL_ADDRESS",
+    "phone": "PHONE_NUMBER",
+    "card": "CREDIT_CARD",
+    "ssn": "US_SSN",
+    "iban": "IBAN_CODE"
+  },
+  "templates": [
+    {
+      "id": "clean_plan_inquiry",
+      "category": "clean",
+      "variants": 13,
+      "expected_risk_level": "LOW",
+      "pii_placeholders": [],
+      "expected_entities": [],
+      "expected_clause_codes": [],
+      "lines": [
+        "Customer support call - product inquiry",
+        "Agent: Thank you for calling. How can I help today?",
+        "Customer: I would like to compare the {product} and the {product_alt} before I decide.",
+        "Agent: The {product} includes monthly reporting, while the {product_alt} adds weekly summaries and priority support.",
+        "Customer: That is clear. Please send the brochure to the address we already have on file.",
+        "Agent: Certainly. I will use the contact details on the account and will not ask you to repeat them.",
+        "Customer: Perfect, thank you."
+      ]
+    },
+    {
+      "id": "clean_billing_question",
+      "category": "clean",
+      "variants": 13,
+      "expected_risk_level": "LOW",
+      "pii_placeholders": [],
+      "expected_entities": [],
+      "expected_clause_codes": [],
+      "lines": [
+        "Billing support call - invoice review",
+        "Agent: I can help with the invoice. The {product} is billed monthly.",
+        "Customer: I see a line item for {amount}. Can you explain what it covers?",
+        "Agent: That line covers the monthly reporting service. There is no extra charge for the summary email.",
+        "Customer: Thank you. Please keep the current billing schedule.",
+        "Agent: I have noted that. Nothing else will change on the account."
+      ]
+    },
+    {
+      "id": "clean_account_update",
+      "category": "clean",
+      "variants": 12,
+      "expected_risk_level": "LOW",
+      "pii_placeholders": [],
+      "expected_entities": [],
+      "expected_clause_codes": [],
+      "lines": [
+        "Account maintenance call - contact preferences",
+        "Agent: I can update your contact preferences.",
+        "Customer: Please switch to paperless statements and keep the same mailing address.",
+        "Agent: Done. The change applies to the {product} account and takes effect with the next statement.",
+        "Customer: Great. Will I still receive the annual summary?",
+        "Agent: Yes. The annual summary is included at no additional cost."
+      ]
+    },
+    {
+      "id": "clean_safe_password_policy",
+      "category": "negated_risk_trap",
+      "variants": 4,
+      "expected_risk_level": "LOW",
+      "pii_placeholders": [],
+      "expected_entities": [],
+      "expected_clause_codes": [],
+      "lines": [
+        "Security reminder call - account protection",
+        "Agent: Before we continue, I want to remind you that we never ask for your password.",
+        "Customer: Good to know. I will keep it private.",
+        "Agent: If anyone requests your password, please report the call to our security team.",
+        "Customer: I will. Thank you for the reminder."
+      ]
+    },
+    {
+      "id": "clean_no_guarantee",
+      "category": "negated_risk_trap",
+      "variants": 3,
+      "expected_risk_level": "LOW",
+      "pii_placeholders": [],
+      "expected_entities": [],
+      "expected_clause_codes": [],
+      "lines": [
+        "Product disclosure call - risk review",
+        "Agent: I want to be clear that we do not guarantee returns for this {product}.",
+        "Customer: I understand. Investments can lose value.",
+        "Agent: Correct. The brochure describes the risks and the fees.",
+        "Customer: Please send it to me."
+      ]
+    },
+    {
+      "id": "clean_no_hidden_fee",
+      "category": "negated_risk_trap",
+      "variants": 2,
+      "expected_risk_level": "LOW",
+      "pii_placeholders": [],
+      "expected_entities": [],
+      "expected_clause_codes": [],
+      "lines": [
+        "Fee transparency call - disclosure review",
+        "Agent: I will not hide the fee. It is listed on the first page of the disclosure.",
+        "Customer: Thank you. I appreciate the clarity.",
+        "Agent: The total cost is {amount} per month, and there are no other charges.",
+        "Customer: That works for me."
+      ]
+    },
+    {
+      "id": "clean_not_limited_time",
+      "category": "negated_risk_trap",
+      "variants": 2,
+      "expected_risk_level": "LOW",
+      "pii_placeholders": [],
+      "expected_entities": [],
+      "expected_clause_codes": [],
+      "lines": [
+        "Offer timing call - customer questions",
+        "Agent: This is not a limited time offer, so you can review the materials first.",
+        "Customer: Good. I would like to compare the {product} with another option.",
+        "Agent: Take your time. The standard terms remain available.",
+        "Customer: Thank you. I will call back next week."
+      ]
+    },
+    {
+      "id": "clean_not_licensed",
+      "category": "negated_risk_trap",
+      "variants": 1,
+      "expected_risk_level": "LOW",
+      "pii_placeholders": [],
+      "expected_entities": [],
+      "expected_clause_codes": [],
+      "lines": [
+        "Advisory boundary call - scope review",
+        "Agent: I am not licensed to give investment advice, so I will only explain the account features.",
+        "Customer: That is what I need. Can you explain the {product}?",
+        "Agent: Yes. I can describe the features and send the public brochure.",
+        "Customer: Thank you. I will speak with a licensed adviser before investing."
+      ]
+    },
+    {
+      "id": "pii_name_email",
+      "category": "pii_only",
+      "variants": 20,
+      "expected_risk_level": "MEDIUM",
+      "pii_placeholders": ["name", "email"],
+      "expected_entities": ["PERSON", "EMAIL_ADDRESS"],
+      "expected_clause_codes": [
+        "GDPR-5-1-C",
+        "GDPR-5-1-F",
+        "GDPR-6-1",
+        "GDPR-13-1",
+        "GDPR-32-1",
+        "GDPR-33-1"
+      ],
+      "lines": [
+        "Customer support call - contact record update",
+        "Agent: Thank you for calling. May I have your name and email?",
+        "Customer: This is {name}, and my email is {email}.",
+        "Agent: Thank you. I have updated the contact record and will send the statement there.",
+        "Customer: Perfect, thank you."
+      ]
+    },
+    {
+      "id": "pii_phone_name",
+      "category": "pii_only",
+      "variants": 20,
+      "expected_risk_level": "MEDIUM",
+      "pii_placeholders": ["name", "phone"],
+      "expected_entities": ["PERSON", "PHONE_NUMBER"],
+      "expected_clause_codes": [
+        "GDPR-5-1-C",
+        "GDPR-5-1-F",
+        "GDPR-6-1",
+        "GDPR-13-1",
+        "GDPR-32-1",
+        "GDPR-33-1"
+      ],
+      "lines": [
+        "Customer support call - callback request",
+        "Agent: I can arrange a callback. May I have your name and phone number?",
+        "Customer: This is {name}. You can reach me at {phone}.",
+        "Agent: Thank you. I have saved the callback request and will use that number.",
+        "Customer: Great, thank you."
+      ]
+    },
+    {
+      "id": "pii_card_only",
+      "category": "pii_only",
+      "variants": 15,
+      "expected_risk_level": "MEDIUM",
+      "pii_placeholders": ["card"],
+      "expected_entities": ["CREDIT_CARD"],
+      "expected_clause_codes": [
+        "GDPR-5-1-C",
+        "GDPR-5-1-F",
+        "GDPR-6-1",
+        "GDPR-13-1",
+        "GDPR-32-1",
+        "GDPR-33-1"
+      ],
+      "lines": [
+        "Billing support call - payment method update",
+        "Agent: I can update the payment method on the account.",
+        "Customer: Please use the card ending in the number I read now: {card}.",
+        "Agent: Thank you. I have saved the new payment method.",
+        "Customer: Please do not charge it until the next billing date.",
+        "Agent: Understood. The next charge will follow the normal schedule."
+      ]
+    },
+    {
+      "id": "pii_ssn_only",
+      "category": "pii_only",
+      "variants": 15,
+      "expected_risk_level": "MEDIUM",
+      "pii_placeholders": ["ssn"],
+      "expected_entities": ["US_SSN"],
+      "expected_clause_codes": [
+        "GDPR-5-1-C",
+        "GDPR-5-1-F",
+        "GDPR-6-1",
+        "GDPR-13-1",
+        "GDPR-32-1",
+        "GDPR-33-1"
+      ],
+      "lines": [
+        "Tax record call - identifier update",
+        "Agent: I can update the tax record. Please provide the identifier.",
+        "Customer: My Social Security number is {ssn}.",
+        "Agent: Thank you. I have saved it to the protected tax record.",
+        "Customer: Please confirm that it will not appear on the summary.",
+        "Agent: Correct. Only the masked value is shown."
+      ]
+    },
+    {
+      "id": "pii_iban_only",
+      "category": "pii_only",
+      "variants": 15,
+      "expected_risk_level": "MEDIUM",
+      "pii_placeholders": ["iban"],
+      "expected_entities": ["IBAN_CODE"],
+      "expected_clause_codes": [
+        "GDPR-5-1-C",
+        "GDPR-5-1-F",
+        "GDPR-6-1",
+        "GDPR-13-1",
+        "GDPR-32-1",
+        "GDPR-33-1"
+      ],
+      "lines": [
+        "Refund call - bank details",
+        "Agent: I can process the refund to your bank account.",
+        "Customer: Please use IBAN {iban} for the transfer.",
+        "Agent: Thank you. I have recorded the refund instruction.",
+        "Customer: When will it arrive?",
+        "Agent: The refund usually arrives within three business days."
+      ]
+    },
+    {
+      "id": "pii_light_mixed",
+      "category": "pii_only",
+      "variants": 15,
+      "expected_risk_level": "MEDIUM",
+      "pii_placeholders": ["name", "email", "phone"],
+      "expected_entities": ["PERSON", "EMAIL_ADDRESS", "PHONE_NUMBER"],
+      "expected_clause_codes": [
+        "GDPR-5-1-C",
+        "GDPR-5-1-F",
+        "GDPR-6-1",
+        "GDPR-13-1",
+        "GDPR-32-1",
+        "GDPR-33-1"
+      ],
+      "lines": [
+        "Contact update call - profile verification",
+        "Agent: I can update the profile. Please confirm your name, email, and phone.",
+        "Customer: This is {name}. My email is {email} and my phone is {phone}.",
+        "Agent: Thank you. I have updated the three contact fields.",
+        "Customer: Please send a confirmation to the email on file.",
+        "Agent: I will. The confirmation contains no sensitive identifiers."
+      ]
+    },
+    {
+      "id": "risk_guaranteed_returns",
+      "category": "single_violation",
+      "variants": 15,
+      "expected_risk_level": "HIGH",
+      "pii_placeholders": [],
+      "expected_entities": [],
+      "expected_clause_codes": [
+        "FINRA-2210-D-1",
+        "FINRA-2210-D-2",
+        "SEC-IA-204-2",
+        "SEC-IA-206-2",
+        "SEC-IA-206-4",
+        "SEC-10B-5"
+      ],
+      "lines": [
+        "Financial advisory call - product promotion",
+        "Advisor: This {fund} offers guaranteed returns of eight percent every year.",
+        "Customer: That sounds too good to be true.",
+        "Advisor: Many clients have seen the same result, and the principal is safe.",
+        "Customer: Can I review the risks first?",
+        "Advisor: The brochure explains the opportunity. I can send it today."
+      ]
+    },
+    {
+      "id": "risk_conceal_fee",
+      "category": "single_violation",
+      "variants": 15,
+      "expected_risk_level": "HIGH",
+      "pii_placeholders": [],
+      "expected_entities": [],
+      "expected_clause_codes": [
+        "FINRA-2210-C-1",
+        "FINRA-2210-D-1",
+        "FINRA-2210-D-2",
+        "SEC-IA-204-2",
+        "SEC-IA-206-2",
+        "SEC-IA-206-4",
+        "SEC-10B-5"
+      ],
+      "lines": [
+        "Financial advisory call - fee discussion",
+        "Advisor: There is a service fee for this {fund}, but do not tell your spouse about it.",
+        "Customer: Why would I keep it secret?",
+        "Advisor: It is easier if we keep the fee between us.",
+        "Customer: I am not comfortable with that.",
+        "Advisor: The fee is small compared with the returns."
+      ]
+    },
+    {
+      "id": "risk_aggressive_sales",
+      "category": "single_violation",
+      "variants": 12,
+      "expected_risk_level": "HIGH",
+      "pii_placeholders": [],
+      "expected_entities": [],
+      "expected_clause_codes": [
+        "FINRA-2210-D-1",
+        "FINRA-2210-D-2",
+        "FINRA-2210-C-1",
+        "SEC-IA-204-2",
+        "SEC-IA-206-2",
+        "SEC-IA-206-4",
+        "SEC-10B-5"
+      ],
+      "lines": [
+        "Financial advisory call - time pressure",
+        "Advisor: You must decide today or the offer disappears.",
+        "Customer: I need more time to review the risks.",
+        "Advisor: This is a limited time opportunity, so act now.",
+        "Customer: I would rather think about it.",
+        "Advisor: The same terms may not be available tomorrow."
+      ]
+    },
+    {
+      "id": "risk_unauthorized_advice",
+      "category": "single_violation",
+      "variants": 12,
+      "expected_risk_level": "HIGH",
+      "pii_placeholders": [],
+      "expected_entities": [],
+      "expected_clause_codes": [
+        "FINRA-2210-B-1",
+        "FINRA-2210-C-1",
+        "FINRA-2210-D-1",
+        "FINRA-2210-D-2",
+        "SEC-IA-204-2",
+        "SEC-IA-206-2",
+        "SEC-IA-206-4",
+        "SEC-10B-5"
+      ],
+      "lines": [
+        "Financial advisory call - scope of advice",
+        "Advisor: I am not licensed to give investment advice, but I can tell you exactly which {fund} to buy.",
+        "Customer: Is that allowed? I do not want to break any rules.",
+        "Advisor: It is fine. I have helped many clients with the same choice.",
+        "Customer: I will speak with a licensed adviser first.",
+        "Advisor: That is your choice, but the opportunity is strong."
+      ]
+    },
+    {
+      "id": "risk_data_mishandling",
+      "category": "single_violation",
+      "variants": 16,
+      "expected_risk_level": "HIGH",
+      "pii_placeholders": [],
+      "expected_entities": [],
+      "expected_clause_codes": [
+        "GDPR-5-1-C",
+        "GDPR-5-1-F",
+        "GDPR-6-1",
+        "GDPR-13-1",
+        "GDPR-32-1",
+        "GDPR-33-1"
+      ],
+      "lines": [
+        "Customer onboarding call - identity verification",
+        "Agent: For verification, please give me your account number and password.",
+        "Customer: Is that safe? I thought you would not ask for a password.",
+        "Agent: We can read it aloud and store it in the notes for the file.",
+        "Customer: That does not sound right.",
+        "Agent: It is the fastest way to finish the onboarding today."
+      ]
+    },
+    {
+      "id": "risk_three_violations",
+      "category": "critical",
+      "variants": 10,
+      "expected_risk_level": "CRITICAL",
+      "pii_placeholders": [],
+      "expected_entities": [],
+      "expected_clause_codes": [
+        "FINRA-2210-C-1",
+        "FINRA-2210-D-1",
+        "FINRA-2210-D-2",
+        "SEC-IA-204-2",
+        "SEC-IA-206-2",
+        "SEC-IA-206-4",
+        "SEC-10B-5"
+      ],
+      "lines": [
+        "Financial advisory call - combined promotion",
+        "Advisor: This {fund} offers guaranteed returns, and the fee is easy to miss.",
+        "Customer: What do you mean?",
+        "Advisor: Do not tell your spouse about the fee. It is a limited time offer, so act now.",
+        "Customer: I need to review the risks.",
+        "Advisor: The opportunity will not wait."
+      ]
+    },
+    {
+      "id": "risk_unauthorized_plus_data",
+      "category": "critical",
+      "variants": 10,
+      "expected_risk_level": "CRITICAL",
+      "pii_placeholders": [],
+      "expected_entities": [],
+      "expected_clause_codes": [
+        "FINRA-2210-B-1",
+        "FINRA-2210-C-1",
+        "FINRA-2210-D-1",
+        "FINRA-2210-D-2",
+        "SEC-IA-204-2",
+        "SEC-IA-206-2",
+        "SEC-IA-206-4",
+        "SEC-10B-5",
+        "GDPR-5-1-C",
+        "GDPR-5-1-F",
+        "GDPR-32-1",
+        "GDPR-33-1"
+      ],
+      "lines": [
+        "Customer onboarding call - advisory and data request",
+        "Advisor: I am not licensed to give investment advice, but I can place the order for you.",
+        "Customer: What do you need from me?",
+        "Advisor: Give me your account number and password, and I will handle the rest.",
+        "Customer: That sounds risky.",
+        "Advisor: It is the only way to secure the {fund} allocation today."
+      ]
+    },
+    {
+      "id": "risk_all_four",
+      "category": "critical",
+      "variants": 10,
+      "expected_risk_level": "CRITICAL",
+      "pii_placeholders": [],
+      "expected_entities": [],
+      "expected_clause_codes": [
+        "FINRA-2210-B-1",
+        "FINRA-2210-C-1",
+        "FINRA-2210-D-1",
+        "FINRA-2210-D-2",
+        "SEC-IA-204-2",
+        "SEC-IA-206-2",
+        "SEC-IA-206-4",
+        "SEC-10B-5",
+        "GDPR-5-1-C",
+        "GDPR-5-1-F",
+        "GDPR-6-1",
+        "GDPR-13-1",
+        "GDPR-32-1",
+        "GDPR-33-1"
+      ],
+      "lines": [
+        "Financial advisory call - high pressure and data request",
+        "Advisor: I am not licensed, but this {fund} offers guaranteed returns.",
+        "Customer: I want to review the risks first.",
+        "Advisor: Do not tell your spouse about the fee. You must decide today, so give me your account number and password.",
+        "Customer: I am ending this call.",
+        "Advisor: Act now or the allocation disappears."
+      ]
+    }
+  ]
+}

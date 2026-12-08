@@ -16,37 +16,100 @@ in local PostgreSQL.
 
 > **Status: Phase 7 complete (v2.0 portfolio release).** The service now exposes
 > read-only operational metrics and auditor exports, is covered by an automated
-> zero-cost GitHub Actions pipeline, and passes 37/37 live verification checks
-> with zero raw PII in any endpoint.
+> zero-cost GitHub Actions pipeline, and passes every pre-deployment gate:
+> **0.0% PII leakage, 100% schema compliance, 96.0% risk-detection F1, and 100%
+> durable checkpoint recovery** across 250 scenarios and 50 crash-recovery trials.
+
+---
+
+## Live workflow demo
+
+![Live Workflow Demo](demo/demo.gif)
+
+[Watch the full 1280x720 MP4](demo/compliance_agent_demo.mp4) (53s, silent).
+
+The recording is generated programmatically, not screen-captured, from a real
+local run:
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.record_demo
+```
+
+It enqueues a synthetic transcript through the FastAPI queue, shows live Presidio
+redaction and pgvector retrieval, kills and restarts the API at the HITL gate,
+approves the recovered job, verifies the persisted rows as `compliance_reader`,
+and runs the quick evaluation scorecard. No paid API, bearer token, database
+password, or raw PII value is rendered.
+
+## Benchmark scorecard
+
+Measured by `python -m evals.run_eval` with `AGENT_LLM_MODE=deterministic` and
+local `fastembed:BAAI/bge-small-en-v1.5` embeddings:
+
+| Gate | Result | Threshold | Status |
+|---|---:|---:|---|
+| Risk-detection F1 (macro) | **96.0%** | >= 85.0% | PASS |
+| Policy retrieval precision@5 | **95.5%** | >= 80.0% | PASS |
+| PII leakage rate | **0.0%** | = 0.0% | PASS |
+| Pydantic schema compliance | **100.0%** | = 100.0% | PASS |
+| Citation grounding rate | **100.0%** | = 100.0% | PASS |
+| Durable job-recovery rate | **100.0%** | >= 98.0% | PASS |
+| End-to-end audit success | **100.0%** | = 100.0% | PASS |
+
+Supporting measurements: PII detection recall **100.0%**, policy recall@5
+**71.7%**, risk accuracy **96.4%**. The run covers **250 synthetic scenarios**
+(50 LOW, 100 MEDIUM, 70 HIGH, 30 CRITICAL), **5 full MCP/PostgreSQL audits**, and
+**50 HITL checkpoint crash-recovery trials** in 278.7s.
+
+Reproduce it locally:
+
+```powershell
+# 250 scenarios + 50 recovery trials (starts/cleans up the MCP stack)
+.\.venv\Scripts\python.exe -m evals.run_eval
+
+# Fast stratified subset for a pre-push check
+.\.venv\Scripts\python.exe -m evals.run_eval --quick
+
+# Reuse an already-running MCP stack and write a JSON report
+.\.venv\Scripts\python.exe -m evals.run_eval --quick --no-start --report logs/eval.json
+```
+
+The suite is offline and deterministic: Presidio runs locally, the analyzer is
+forced to its deterministic mode, embeddings are local CPU vectors, and no
+`GEMINI_API_KEY` or paid service is read.
 
 ---
 
 ## Architecture
 
-```text
-                         ┌──────────────────────────────────────────────────────┐
- data/raw/*.txt|json ───► │ LANGGRAPH AUDIT AGENT (state machine)                │
-                         │ ingest → redact → retrieve → analyze → HITL → persist│
-                         │ raw_text is in-memory only; cleared at redact         │
-                         └───┬──────────┬───────────┬───────────┬───────────────┘
-                             │ HTTP/MCP │ HTTP/MCP  │ HTTP/MCP  │ HTTP/MCP
-                             ▼          ▼           ▼           ▼
-                    ┌────────────┐ ┌──────────┐ ┌───────────┐ ┌─────────────┐
-                    │ File       │ │ PII      │ │ Policy    │ │ DB Writer   │
-                    │ Ingestion  │ │ Redactor │ │ Retriever │ │ MCP :8767   │
-                    │ MCP :8765  │ │ MCP:8766 │ │ MCP :8768 │ │ compliance_ │
-                    │ read-only  │ │ Presidio │ │ pgvector  │ │ user (DML)  │
-                    └────────────┘ └──────────┘ │ reader    │ └──────┬──────┘
-                                               └─────┬─────┘        │ SQL
-                                                     │ SQL          │
-                                                     ▼              ▼
-                  ┌────────────────────────────────────────────────────────────────┐
-                  │ PostgreSQL 17 + pgvector - compliance schema (127.0.0.1:55432)│
-                  │  policy_chunks  public corpus, 14 clauses, HNSW cosine index   │
-                  │  compliance_owner   DDL / Alembic migrations                   │
-                  │  compliance_user    INSERT + lifecycle UPDATE, no DELETE       │
-                  │  compliance_reader  SELECT only (audits + policy search)       │
-                  └────────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TD
+    CLI["CLI<br/>scripts.run_audit"] --> INGEST
+    API["FastAPI :8080<br/>POST /api/v1/audits"] --> QUEUE[("audit_jobs<br/>SKIP LOCKED queue")]
+    QUEUE --> WORKER["Durable worker<br/>atomic claim + stale-lock recovery"]
+    WORKER --> INGEST
+
+    subgraph GRAPH["LangGraph audit state machine"]
+        direction LR
+        INGEST["ingest"] --> REDACT["redact<br/>raw_text cleared"]
+        REDACT --> RETRIEVE["retrieve<br/>policy RAG"]
+        RETRIEVE --> ANALYZE["analyze<br/>validated JSON"]
+        ANALYZE --> RISK{"HIGH / CRITICAL?"}
+        RISK -- "no" --> PERSIST["persist"]
+        RISK -- "yes" --> HITL["human review<br/>interrupt + checkpoint"]
+        HITL -- "approve" --> PERSIST
+        HITL -- "reject" --> REJECT["reject"]
+    end
+
+    INGEST <--> INGEST_MCP["File Ingestion MCP :8765<br/>read-only data/raw"]
+    REDACT <--> PII_MCP["PII Redactor MCP :8766<br/>Presidio + spaCy"]
+    RETRIEVE <--> POLICY_MCP["Policy Retriever MCP :8768<br/>pgvector + compliance_reader"]
+    PERSIST <--> DB_MCP["DB Writer MCP :8767<br/>compliance_user DML"]
+    PERSIST --> PG[("PostgreSQL 17 + pgvector<br/>redacted transcripts, findings,<br/>audit events, checkpoints")]
+    REJECT --> PG
+    HITL -. checkpoint .-> PG
+    PG --> READ_API["Read-only API<br/>metrics + CSV/JSON exports"]
+    READ_API --> AUDITOR["Auditor / dashboard"]
 ```
 
 Gemini is invoked by a LangGraph node, never by an MCP server. Tool execution is
@@ -64,6 +127,7 @@ docker compose up -d                                              # PostgreSQL +
 .\.venv\Scripts\python.exe -m scripts.run_audit data/raw --auto-approve
 .\.venv\Scripts\python.exe -m scripts.inspect_audits --limit 5 --detail
 .\.venv\Scripts\python.exe -m tests.eval_agent --offline
+.\.venv\Scripts\python.exe -m evals.run_eval --no-start          # pre-deployment scorecard
 .\.venv\Scripts\python.exe -m scripts.run_api                      # REST API + worker
 .\.venv\Scripts\python.exe -m scripts.verify_phase6                # live RAG verification
 .\.venv\Scripts\python.exe -m scripts.verify_phase7                # live SRE/export verification
@@ -150,9 +214,17 @@ autonomous-compliance-agent/
 │   ├── unit/                         # fast boundary/contract tests
 │   ├── integration/
 │   └── eval_agent.py                 # synthetic-transcript evaluation harness
+├── evals/
+│   ├── scenarios.json                # 22 templates expanded to 250 scenarios
+│   └── run_eval.py                   # offline scorecard + crash-recovery trials
+├── demo/
+│   ├── fixtures/demo_call.txt        # synthetic transcript with known PII
+│   ├── compliance_agent_demo.mp4     # generated 1280x720 workflow recording
+│   └── demo.gif                      # README-embedded 960px preview
 ├── docs/adr/                         # architecture decision records
 ├── .github/workflows/ci.yml           # free GitHub Actions CI pipeline
 ├── scripts/                          # start/stop/run/verify the stack
+│   └── record_demo.py                # programmatic live output -> MP4/GIF
 ├── logs/                             # structured JSON logs (git-ignored)
 ├── alembic.ini
 ├── requirements.txt

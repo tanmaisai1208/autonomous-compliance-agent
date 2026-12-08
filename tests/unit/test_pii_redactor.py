@@ -6,12 +6,17 @@ tests stay fast by testing span planning and the warm-up state machine directly.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
 from contracts.pii import PiiMetadata
 from core.config import Settings
-from mcp_servers.pii_redactor.service import PiiRedactorService
+from mcp_servers.pii_redactor.service import (
+    _PHONE_PATTERN,
+    PiiRedactorService,
+    _IntroNameRecognizer,
+)
 from presidio_analyzer import RecognizerResult
 
 
@@ -76,6 +81,34 @@ def test_mask_style_keeps_only_last_four_for_identifiers(settings: Settings) -> 
 
     assert plan.replacements["CREDIT_CARD"] == ["************1111"]
     assert plan.findings[0].placeholder == "<CREDIT_CARD_1>"
+
+
+def test_context_free_phone_pattern_covers_common_formats() -> None:
+    for phone in (
+        "(415) 555-0132",
+        "+1-212-555-0198",
+        "312.555.0147",
+        "+1 617 555 0164",
+    ):
+        assert re.search(_PHONE_PATTERN.regex, f"reach me at {phone}") is not None
+
+
+def test_intro_name_recognizer_catches_ner_missed_names() -> None:
+    recognizer = _IntroNameRecognizer("en")
+    text = "Customer: This is Morgan Ellis. You can reach me at noon."
+
+    results = recognizer.analyze(text, ["PERSON"], None)
+
+    assert [(result.entity_type, text[result.start : result.end]) for result in results] == [
+        ("PERSON", "Morgan Ellis")
+    ]
+
+
+def test_intro_name_recognizer_ignores_ordinary_sentences() -> None:
+    recognizer = _IntroNameRecognizer("en")
+
+    assert recognizer.analyze("Customer: I am not comfortable with that.", ["PERSON"], None) == []
+    assert recognizer.analyze("Advisor: This is Blue Horizon Growth Fund.", ["PERSON"], None) == []
 
 
 def test_start_warm_up_transitions_to_ready(

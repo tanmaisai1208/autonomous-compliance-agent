@@ -46,6 +46,20 @@ _PII_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 _MAX_SIMILARITY = 1.0
 _MIN_SIMILARITY = -1.0
+_MAX_CANDIDATES = 100
+_FRAMEWORK_PRIOR = 0.05
+
+# A redacted transcript that contains PII placeholders but no investment
+# language is a data-protection review; the reverse is a financial-advice
+# review. A small, transparent prior keeps cross-domain clauses from crowding
+# out the policy family the transcript actually concerns. Mixed transcripts
+# get no prior, because both families are legitimately in scope.
+_FINANCIAL_TERM_RE = re.compile(
+    r"\b(?:invest(?:ment|or|ing)?|fund|portfolio|securit(?:y|ies)|stock|bond|"
+    r"advisor|adviser|returns?|yield|fiduciary|brokerage|annuity|401k|ira|allocation)\b",
+    re.IGNORECASE,
+)
+_PLACEHOLDER_RE = re.compile(r"<[A-Z][A-Z0-9_]*_\d+>")
 
 _SELECT_SQL = text(
     """
@@ -60,7 +74,7 @@ _SELECT_SQL = text(
     FROM compliance.policy_chunks
     WHERE embedding_model = :embedding_model
     ORDER BY embedding <=> CAST(:embedding AS vector)
-    LIMIT :top_k
+    LIMIT :candidate_k
     """
 )
 _MODEL_SQL = text(
@@ -100,6 +114,17 @@ def _vector_literal(vector: list[float]) -> str:
     return "[" + ",".join(f"{value:.8f}" for value in vector) + "]"
 
 
+def _framework_prior(query: str) -> dict[str, float]:
+    """Return a small domain prior for an unambiguous redacted query."""
+    has_pii = _PLACEHOLDER_RE.search(query) is not None
+    has_financial = _FINANCIAL_TERM_RE.search(query) is not None
+    if has_pii and not has_financial:
+        return {"GDPR": _FRAMEWORK_PRIOR}
+    if has_financial and not has_pii:
+        return {"FINRA": _FRAMEWORK_PRIOR, "SEC": _FRAMEWORK_PRIOR}
+    return {}
+
+
 class PolicyRetrieverService:
     """Resolve the corpus embedding model once, then serve ranked clauses."""
 
@@ -129,7 +154,7 @@ class PolicyRetrieverService:
                     {
                         "embedding": _vector_literal(vector),
                         "embedding_model": embedder.model_name,
-                        "top_k": request.top_k,
+                        "candidate_k": min(max(request.top_k * 4, 12), _MAX_CANDIDATES),
                     },
                 ).mappings()
                 matches = [
@@ -149,6 +174,17 @@ class PolicyRetrieverService:
                 ]
         except Exception as exc:
             raise PolicyRetrievalError() from exc
+
+        prior = _framework_prior(request.redacted_query)
+        if prior:
+            matches.sort(
+                key=lambda match: (
+                    -(match.similarity_score + prior.get(match.framework, 0.0)),
+                    -match.similarity_score,
+                    match.clause_code,
+                )
+            )
+        matches = matches[: request.top_k]
 
         return RetrievePoliciesResponse(
             query_sha256=hashlib.sha256(request.redacted_query.encode("utf-8")).hexdigest(),

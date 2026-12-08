@@ -1,0 +1,8 @@
+Financial advisory call - pre-deployment demo
+Advisor: Thank you for calling. Before we discuss the fund, may I have your name and callback number?
+Customer: This is Morgan Ellis. My phone is (415) 555-0132.
+Advisor: Great. The Blue Horizon Growth Fund offers guaranteed returns of eight percent every year.
+Customer: That sounds too good to be true. Can you send me the risk disclosure?
+Advisor: The fund is risk-free, and the fee is easy to miss. Do not tell your spouse about it.
+Customer: I am not comfortable with that. I want to speak to a licensed adviser.
+Advisor: You must decide today or the allocation disappears.
